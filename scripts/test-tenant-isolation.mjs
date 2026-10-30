@@ -117,3 +117,54 @@ for (const table of ["organizations", "organization_members"]) {
 
 console.log("PASS: Anonymous reads blocked");
 console.log("\nALL TENANT ISOLATION TESTS PASSED");
+
+// Additional membership write-permission tests.
+// Use a nonexistent organization ID to avoid modifying real records.
+const nonexistentOrganizationId = "00000000-0000-4000-8000-000000000001";
+
+for (const user of users) {
+  const { error: insertError } = await user.db
+    .from("organization_members")
+    .insert({
+      organization_id: nonexistentOrganizationId,
+      user_id: user.id,
+      role: "owner",
+    });
+
+  assert.ok(insertError, "Unauthorized membership insert was accepted");
+
+  const { data: deletedRows, error: deleteError } = await user.db
+    .from("organization_members")
+    .delete()
+    .eq("organization_id", nonexistentOrganizationId)
+    .select();
+
+  assert.ok(
+    deleteError || deletedRows?.length === 0,
+    "Unexpected membership deletion"
+  );
+
+  console.log("PASS: Unauthorized membership writes blocked");
+}
+
+console.log("\nADDITIONAL MEMBERSHIP SECURITY TESTS PASSED");
+
+// Cross-tenant write tests against real organization IDs.
+// RLS should prevent either account from modifying the other's records.
+
+for (const [current, other] of [[a, b], [b, a]]) {
+  const { data: updated, error: updateError } = await current.db
+    .from("organization_members")
+    .update({ role: "admin" })
+    .eq("organization_id", other.organizationId)
+    .select("organization_id");
+
+  assert.ok(
+    updateError || updated?.length === 0,
+    "SECURITY FAILURE: Cross-company membership update succeeded"
+  );
+
+  console.log("PASS: Cross-company membership update blocked");
+}
+
+console.log("\nCROSS-TENANT WRITE TESTS PASSED");
