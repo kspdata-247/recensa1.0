@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { ActivityForm } from "./activity-form";
+import { ScheduleFollowUpForm } from "./schedule-form";
 import { PaymentForm } from "./payment-form";
 import { PaymentOutcomeForm } from "./payment-outcome-form";
 import { OpenDisputeForm, ResolveDisputeForm } from "./dispute-forms";
@@ -436,6 +437,44 @@ async function CaseDetailContent({ id }: { id: string }) {
           {commitments.length === 0 && !canManage && (
             <p className="mt-5 text-sm text-slate-500">
               No payment commitments recorded.
+            </p>
+          )}
+        </section>
+
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
+          <div className="flex items-center gap-2">
+            <CalendarDays size={19} className="text-teal-700" />
+            <h2 className="text-lg font-semibold text-slate-900">
+              Schedule follow-up
+            </h2>
+          </div>
+
+          <p className="mt-2 text-sm text-slate-500">
+            Set the next internal follow-up for this collection case.
+          </p>
+
+          {collectionCase.next_follow_up_at && (
+            <p className="mt-4 text-sm font-medium text-slate-800">
+              Currently scheduled:{" "}
+              {new Date(collectionCase.next_follow_up_at).toLocaleString("en-US", {
+                dateStyle: "medium",
+                timeStyle: "short",
+                timeZone: "UTC",
+              })}{" "}
+              UTC
+            </p>
+          )}
+
+          {canManage &&
+          !hasActiveDispute &&
+          !hasPendingCommitment &&
+          !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+          invoice.status === "open" &&
+          Number(invoice.outstanding_amount) > 0 ? (
+            <ScheduleFollowUpForm caseId={collectionCase.id} />
+          ) : (
+            <p className="mt-4 text-sm text-slate-500">
+              Follow-up scheduling is unavailable for this case.
             </p>
           )}
         </section>
