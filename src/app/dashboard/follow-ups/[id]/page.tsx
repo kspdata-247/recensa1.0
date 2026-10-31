@@ -13,6 +13,8 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { ActivityForm } from "./activity-form";
 import { ScheduleFollowUpForm } from "./schedule-form";
+import { MessageDraftForm } from "./message-draft-form";
+import { approveMessageDraft } from "./message-draft-actions";
 import { PaymentForm } from "./payment-form";
 import { PaymentOutcomeForm } from "./payment-outcome-form";
 import { OpenDisputeForm, ResolveDisputeForm } from "./dispute-forms";
@@ -62,6 +64,15 @@ type PaymentCommitment = {
   status: string;
   notes: string | null;
   created_at: string;
+};
+
+type MessageDraftRecord = {
+  id: string;
+  subject: string;
+  body: string;
+  status: string;
+  created_at: string;
+  approved_at: string | null;
 };
 
 type ActivityRecord = {
@@ -155,6 +166,21 @@ async function CaseDetailContent({ id }: { id: string }) {
   }
 
   const collectionCase = caseData as CaseRecord;
+
+  const { data: messageDraftData, error: messageDraftError } = await supabase
+    .from("collection_message_drafts")
+    .select("id,subject,body,status,created_at,approved_at")
+    .eq("organization_id", organizationId)
+    .eq("case_id", collectionCase.id)
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  if (messageDraftError) {
+    throw new Error("Unable to load message drafts.");
+  }
+
+  const messageDrafts = (messageDraftData ?? []) as MessageDraftRecord[];
+
 
   const { data: invoiceData, error: invoiceError } = await supabase
     .from("invoices")
@@ -477,6 +503,112 @@ async function CaseDetailContent({ id }: { id: string }) {
               Follow-up scheduling is unavailable for this case.
             </p>
           )}
+        </section>
+
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
+          <div className="flex items-center gap-2">
+            <FileText size={19} className="text-teal-700" />
+            <h2 className="text-lg font-semibold text-slate-900">
+              Communication Desk
+            </h2>
+          </div>
+
+          <p className="mt-2 text-sm text-slate-500">
+            Prepare and approve customer payment reminders.
+            Messages remain internal and are not sent.
+          </p>
+
+          {canManage &&
+          !hasActiveDispute &&
+          !hasPendingCommitment &&
+          !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+          invoice.status === "open" &&
+          Number(invoice.outstanding_amount) > 0 ? (
+            <div className="mt-6">
+              <h3 className="font-semibold text-slate-900">
+                New message draft
+              </h3>
+              <MessageDraftForm caseId={collectionCase.id} />
+            </div>
+          ) : (
+            <p className="mt-5 text-sm text-slate-500">
+              Routine message drafting is unavailable for this case.
+            </p>
+          )}
+
+          <div className="mt-8">
+            <h3 className="font-semibold text-slate-900">
+              Saved messages
+            </h3>
+
+            {messageDrafts.length === 0 ? (
+              <p className="mt-3 text-sm text-slate-500">
+                No messages prepared yet.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-5">
+                {messageDrafts.map((draft) => (
+                  <div
+                    key={draft.id}
+                    className="rounded-xl border border-slate-200 p-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="font-medium text-slate-900">
+                          {draft.subject}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Created {new Date(draft.created_at).toLocaleString("en-US")}
+                        </p>
+                      </div>
+
+                      <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">
+                        {draft.status === "approved" ? "Approved · Not sent" : "Draft · Not sent"}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+                      {draft.body}
+                    </div>
+
+                    {canManage &&
+                    !hasActiveDispute &&
+                    !hasPendingCommitment &&
+                    !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+                    invoice.status === "open" &&
+                    Number(invoice.outstanding_amount) > 0 && (
+                      <div className="mt-5 border-t border-slate-200 pt-4">
+                        <details>
+                          <summary className="cursor-pointer text-sm font-semibold text-teal-700">
+                            Edit message
+                          </summary>
+                          <MessageDraftForm
+                            caseId={collectionCase.id}
+                            draftId={draft.id}
+                            initialSubject={draft.subject}
+                            initialBody={draft.body}
+                          />
+                        </details>
+
+                        {draft.status === "draft" && (
+                          <form action={approveMessageDraft} className="mt-4">
+                            <input type="hidden" name="case_id" value={collectionCase.id} />
+                            <input type="hidden" name="draft_id" value={draft.id} />
+                            <button
+                              type="submit"
+                              className="rounded-xl border border-teal-700 px-4 py-2.5 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                            >
+                              Approve draft
+                            </button>
+                          </form>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
 
         <div className="mt-6 grid gap-6 lg:grid-cols-3">
