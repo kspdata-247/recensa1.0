@@ -49,7 +49,7 @@ type InvoiceDispute = {
   reason: string;
   status: string;
   resolution_notes: string | null;
-  created_at: string;
+  opened_at: string;
   resolved_at: string | null;
 };
 
@@ -198,10 +198,10 @@ async function CaseDetailContent({ id }: { id: string }) {
       .limit(50),
     supabase
       .from("invoice_disputes")
-      .select("id,reason,status,resolution_notes,created_at,resolved_at")
+      .select("id,reason,status,resolution_notes,opened_at,resolved_at")
       .eq("organization_id", organizationId)
       .eq("case_id", collectionCase.id)
-      .order("created_at", { ascending: false })
+      .order("opened_at", { ascending: false })
       .limit(50),
   ]);
 
@@ -333,7 +333,7 @@ async function CaseDetailContent({ id }: { id: string }) {
                 <div key={dispute.id} className="py-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="text-sm font-semibold text-slate-900">
-                      Opened {formatDate(dispute.created_at)}
+                      Opened {formatDate(dispute.opened_at)}
                     </p>
                     <span className="text-sm font-medium capitalize text-teal-800">
                       {dispute.status.replaceAll("_", " ")}
