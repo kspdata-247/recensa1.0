@@ -261,11 +261,18 @@ async function FollowUpsContent() {
       continue;
     }
 
+    const unscheduledLabel =
+      collectionCase.status === "not_contacted"
+        ? "Initial contact needed"
+        : collectionCase.status === "awaiting_reply"
+          ? "Set next review date"
+          : "Follow-up needed";
+
     actionItems.push({
       invoice,
       collectionCase,
       priority: 3,
-      label: "Schedule follow-up",
+      label: unscheduledLabel,
       scheduledAt: null,
     });
   }
