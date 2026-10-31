@@ -202,6 +202,12 @@ async function DashboardPageContent() {
 
           <div className="flex items-center gap-4">
             <Link
+              href="/dashboard/follow-ups"
+              className="text-sm font-medium text-slate-600 hover:text-teal-700"
+            >
+              Follow-up Desk
+            </Link>
+            <Link
               href="/dashboard/customers"
               className="text-sm font-medium text-slate-600 hover:text-teal-700"
             >

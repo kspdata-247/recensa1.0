@@ -1,0 +1,310 @@
+import Link from "next/link";
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import { connection } from "next/server";
+import { ArrowLeft, ClipboardList } from "lucide-react";
+import { createClient } from "@/lib/supabase/server";
+
+type Customer = {
+  id: string;
+  name: string;
+  email: string | null;
+};
+
+type Invoice = {
+  id: string;
+  invoice_number: string;
+  customer_id: string;
+  currency: string;
+  outstanding_amount: number;
+  due_date: string;
+  status: string;
+  customers: Customer | Customer[] | null;
+};
+
+type CollectionCase = {
+  id: string;
+  invoice_id: string;
+  status: string;
+};
+
+function formatMoney(value: number, currency: string) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+  }).format(value);
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${value}T00:00:00Z`));
+}
+
+function statusLabel(status: string) {
+  const labels: Record<string, string> = {
+    not_contacted: "Not contacted",
+    follow_up_due: "Follow-up due",
+    awaiting_reply: "Awaiting reply",
+    payment_promised: "Payment promised",
+    disputed: "Disputed",
+    resolved: "Resolved",
+  };
+
+  return labels[status] ?? status.replaceAll("_", " ");
+}
+
+function statusClasses(status: string) {
+  if (status === "disputed") {
+    return "bg-amber-50 text-amber-800";
+  }
+
+  if (status === "payment_promised") {
+    return "bg-blue-50 text-blue-700";
+  }
+
+  if (status === "resolved") {
+    return "bg-emerald-50 text-emerald-700";
+  }
+
+  if (status === "awaiting_reply") {
+    return "bg-violet-50 text-violet-700";
+  }
+
+  return "bg-slate-100 text-slate-700";
+}
+
+async function FollowUpsContent() {
+  await connection();
+
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    redirect("/login");
+  }
+
+  const { data: memberships, error: membershipError } = await supabase
+    .from("organization_members")
+    .select("organization_id")
+    .eq("user_id", user.id)
+    .limit(1);
+
+  if (membershipError) {
+    throw new Error("Unable to load your company.");
+  }
+
+  if (!memberships?.length) {
+    redirect("/onboarding");
+  }
+
+  const organizationId = memberships[0].organization_id;
+  const today = new Date().toISOString().slice(0, 10);
+
+  const { data: invoices, error: invoiceError } = await supabase
+    .from("invoices")
+    .select(
+      "id,invoice_number,customer_id,currency,outstanding_amount,due_date,status,customers(id,name,email)"
+    )
+    .eq("organization_id", organizationId)
+    .eq("status", "open")
+    .gt("outstanding_amount", 0)
+    .lt("due_date", today)
+    .order("due_date", { ascending: true })
+    .limit(1000);
+
+  if (invoiceError) {
+    throw new Error("Unable to load overdue invoices.");
+  }
+
+  const { data: cases, error: caseError } = await supabase
+    .from("collection_cases")
+    .select("id,invoice_id,status")
+    .eq("organization_id", organizationId)
+    .limit(1000);
+
+  if (caseError) {
+    throw new Error("Unable to load collection cases.");
+  }
+
+  const caseByInvoice = new Map(
+    ((cases ?? []) as CollectionCase[]).map((item) => [
+      item.invoice_id,
+      item,
+    ])
+  );
+
+  const overdueInvoices = (invoices ?? []) as Invoice[];
+
+  const withoutCase = overdueInvoices.filter(
+    (invoice) => !caseByInvoice.has(invoice.id)
+  ).length;
+
+  const disputedCount = overdueInvoices.filter(
+    (invoice) => caseByInvoice.get(invoice.id)?.status === "disputed"
+  ).length;
+
+  const promisedCount = overdueInvoices.filter(
+    (invoice) => caseByInvoice.get(invoice.id)?.status === "payment_promised"
+  ).length;
+
+  return (
+    <main className="min-h-screen bg-slate-50">
+      <div className="mx-auto max-w-7xl px-6 py-10">
+        <Link
+          href="/dashboard"
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-teal-700"
+        >
+          <ArrowLeft size={16} />
+          Back to dashboard
+        </Link>
+
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-3">
+              <ClipboardList className="text-teal-700" size={27} />
+              <h1 className="text-3xl font-semibold tracking-tight text-slate-900">
+                Follow-up Desk
+              </h1>
+            </div>
+            <p className="mt-3 text-sm text-slate-500">
+              Monitor overdue invoices and collection activity.
+            </p>
+          </div>
+
+          <Link
+            href="/dashboard/customers"
+            className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:border-teal-300"
+          >
+            View customers
+          </Link>
+        </div>
+
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            ["Overdue invoices", overdueInvoices.length],
+            ["Not yet in workflow", withoutCase],
+            ["Payment promised", promisedCount],
+            ["Disputed", disputedCount],
+          ].map(([label, value]) => (
+            <div
+              key={label}
+              className="rounded-2xl border border-slate-200 bg-white p-5"
+            >
+              <p className="text-sm text-slate-500">{label}</p>
+              <p className="mt-3 text-3xl font-semibold text-slate-900">
+                {value}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-100 px-6 py-5">
+            <h2 className="font-semibold text-slate-900">
+              Overdue invoice queue
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Open invoices with an outstanding balance and a past due date.
+            </p>
+          </div>
+
+          {overdueInvoices.length === 0 ? (
+            <div className="px-6 py-14 text-center text-sm text-slate-500">
+              No overdue invoices found.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-6 py-4 font-semibold">Customer</th>
+                    <th className="px-6 py-4 font-semibold">Invoice</th>
+                    <th className="px-6 py-4 font-semibold">Due date</th>
+                    <th className="px-6 py-4 text-right font-semibold">
+                      Outstanding
+                    </th>
+                    <th className="px-6 py-4 font-semibold">Collection status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {overdueInvoices.map((invoice) => {
+                    const customer = Array.isArray(invoice.customers)
+                      ? invoice.customers[0]
+                      : invoice.customers;
+
+                    const collectionCase = caseByInvoice.get(invoice.id);
+                    const status = collectionCase?.status ?? "not_started";
+
+                    return (
+                      <tr key={invoice.id} className="hover:bg-slate-50">
+                        <td className="px-6 py-4">
+                          <Link
+                            href={`/dashboard/customers/${invoice.customer_id}`}
+                            className="font-semibold text-slate-900 hover:text-teal-700"
+                          >
+                            {customer?.name ?? "Unknown customer"}
+                          </Link>
+                          {customer?.email && (
+                            <p className="mt-1 text-xs text-slate-500">
+                              {customer.email}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 text-slate-700">
+                          {invoice.invoice_number}
+                        </td>
+                        <td className="px-6 py-4 text-slate-600">
+                          {formatDate(invoice.due_date)}
+                        </td>
+                        <td className="px-6 py-4 text-right font-semibold tabular-nums text-slate-900">
+                          {formatMoney(
+                            invoice.outstanding_amount,
+                            invoice.currency
+                          )}
+                        </td>
+                        <td className="px-6 py-4">
+                          <span
+                            className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
+                              status === "not_started"
+                                ? "bg-slate-100 text-slate-500"
+                                : statusClasses(status)
+                            }`}
+                          >
+                            {status === "not_started"
+                              ? "Not started"
+                              : statusLabel(status)}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <p className="mt-5 text-xs text-slate-500">
+          This view displays up to 1,000 overdue invoices. Collection actions
+          will be added in the next stage.
+        </p>
+      </div>
+    </main>
+  );
+}
+
+export default function FollowUpsPage() {
+  return (
+    <Suspense fallback={<div className="p-10">Loading Follow-up Desk...</div>}>
+      <FollowUpsContent />
+    </Suspense>
+  );
+}
