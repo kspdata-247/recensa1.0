@@ -14,6 +14,7 @@ import { createClient } from "@/lib/supabase/server";
 import { ActivityForm } from "./activity-form";
 import { PaymentForm } from "./payment-form";
 import { PaymentOutcomeForm } from "./payment-outcome-form";
+import { OpenDisputeForm, ResolveDisputeForm } from "./dispute-forms";
 
 type CaseRecord = {
   id: string;
@@ -41,6 +42,15 @@ type CustomerRecord = {
   name: string;
   email: string | null;
   phone: string | null;
+};
+
+type InvoiceDispute = {
+  id: string;
+  reason: string;
+  status: string;
+  resolution_notes: string | null;
+  created_at: string;
+  resolved_at: string | null;
 };
 
 type PaymentCommitment = {
@@ -164,6 +174,7 @@ async function CaseDetailContent({ id }: { id: string }) {
     { data: customerData, error: customerError },
     { data: activityData, error: activityError },
     { data: commitmentData, error: commitmentError },
+    { data: disputeData, error: disputeError },
   ] = await Promise.all([
     supabase
       .from("customers")
@@ -185,6 +196,13 @@ async function CaseDetailContent({ id }: { id: string }) {
       .eq("case_id", collectionCase.id)
       .order("created_at", { ascending: false })
       .limit(50),
+    supabase
+      .from("invoice_disputes")
+      .select("id,reason,status,resolution_notes,created_at,resolved_at")
+      .eq("organization_id", organizationId)
+      .eq("case_id", collectionCase.id)
+      .order("created_at", { ascending: false })
+      .limit(50),
   ]);
 
   if (customerError || !customerData) {
@@ -199,6 +217,15 @@ async function CaseDetailContent({ id }: { id: string }) {
   if (commitmentError) {
     throw new Error("Unable to load payment commitments.");
   }
+
+  if (disputeError) {
+    throw new Error("Unable to load invoice disputes.");
+  }
+
+  const disputes = (disputeData ?? []) as InvoiceDispute[];
+  const hasActiveDispute = disputes.some(
+    (dispute) => ["open", "under_review"].includes(dispute.status)
+  );
 
   const commitments = (commitmentData ?? []) as PaymentCommitment[];
   const hasPendingCommitment = commitments.some(
@@ -290,6 +317,65 @@ async function CaseDetailContent({ id }: { id: string }) {
             </p>
           </div>
         </div>
+
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
+          <h2 className="text-lg font-semibold text-slate-900">
+            Invoice disputes
+          </h2>
+          <p className="mt-2 text-sm text-slate-500">
+            Document disputed invoices and track their resolution.
+            Routine collection contact is paused while a dispute is active.
+          </p>
+
+          {disputes.length > 0 && (
+            <div className="mt-5 divide-y divide-slate-100">
+              {disputes.map((dispute) => (
+                <div key={dispute.id} className="py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-sm font-semibold text-slate-900">
+                      Opened {formatDate(dispute.created_at)}
+                    </p>
+                    <span className="text-sm font-medium capitalize text-teal-800">
+                      {dispute.status.replaceAll("_", " ")}
+                    </span>
+                  </div>
+                  <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                    {dispute.reason}
+                  </p>
+
+                  {dispute.resolution_notes && (
+                    <p className="mt-3 whitespace-pre-wrap text-sm text-slate-600">
+                      Resolution: {dispute.resolution_notes}
+                    </p>
+                  )}
+
+                  {canManage &&
+                    ["open", "under_review"].includes(dispute.status) && (
+                      <ResolveDisputeForm
+                        caseId={collectionCase.id}
+                        disputeId={dispute.id}
+                      />
+                    )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {canManage &&
+            !hasActiveDispute &&
+            !hasPendingCommitment &&
+            !["disputed", "resolved"].includes(collectionCase.status) &&
+            invoice.status === "open" &&
+            Number(invoice.outstanding_amount) > 0 && (
+              <OpenDisputeForm caseId={collectionCase.id} />
+            )}
+
+          {disputes.length === 0 && !canManage && (
+            <p className="mt-5 text-sm text-slate-500">
+              No invoice disputes recorded.
+            </p>
+          )}
+        </section>
 
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
           <h2 className="text-lg font-semibold text-slate-900">
