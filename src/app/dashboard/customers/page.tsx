@@ -194,9 +194,12 @@ async function CustomersContent() {
                   {accounts.map((customer) => (
                     <tr key={customer.id} className="hover:bg-slate-50">
                       <td className="px-6 py-4">
-                        <p className="font-medium text-slate-900">
+                        <Link
+                          href={`/dashboard/customers/${customer.id}`}
+                          className="font-medium text-slate-900 hover:text-teal-700 hover:underline"
+                        >
                           {customer.name}
-                        </p>
+                        </Link>
                         <p className="mt-1 text-xs text-slate-500">
                           {customer.email || "No email provided"}
                         </p>
