@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { ActivityForm } from "./activity-form";
+import { PaymentForm } from "./payment-form";
 
 type CaseRecord = {
   id: string;
@@ -39,6 +40,16 @@ type CustomerRecord = {
   name: string;
   email: string | null;
   phone: string | null;
+};
+
+type PaymentCommitment = {
+  id: string;
+  amount: string;
+  currency: string;
+  promised_date: string;
+  status: string;
+  notes: string | null;
+  created_at: string;
 };
 
 type ActivityRecord = {
@@ -151,6 +162,7 @@ async function CaseDetailContent({ id }: { id: string }) {
   const [
     { data: customerData, error: customerError },
     { data: activityData, error: activityError },
+    { data: commitmentData, error: commitmentError },
   ] = await Promise.all([
     supabase
       .from("customers")
@@ -165,6 +177,13 @@ async function CaseDetailContent({ id }: { id: string }) {
       .eq("case_id", collectionCase.id)
       .order("occurred_at", { ascending: false })
       .limit(100),
+    supabase
+      .from("payment_commitments")
+      .select("id,amount,currency,promised_date,status,notes,created_at")
+      .eq("organization_id", organizationId)
+      .eq("case_id", collectionCase.id)
+      .order("created_at", { ascending: false })
+      .limit(50),
   ]);
 
   if (customerError || !customerData) {
@@ -176,6 +195,15 @@ async function CaseDetailContent({ id }: { id: string }) {
   }
 
   const customer = customerData as CustomerRecord;
+  if (commitmentError) {
+    throw new Error("Unable to load payment commitments.");
+  }
+
+  const commitments = (commitmentData ?? []) as PaymentCommitment[];
+  const hasPendingCommitment = commitments.some(
+    (commitment) => commitment.status === "pending"
+  );
+
   const activities = (activityData ?? []) as ActivityRecord[];
 
   return (
@@ -261,6 +289,63 @@ async function CaseDetailContent({ id }: { id: string }) {
             </p>
           </div>
         </div>
+
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
+          <h2 className="text-lg font-semibold text-slate-900">
+            Payment commitments
+          </h2>
+          <p className="mt-2 text-sm text-slate-500">
+            Track customer payment promises separately from verified payments.
+          </p>
+
+          {commitments.length > 0 && (
+            <div className="mt-5 divide-y divide-slate-100">
+              {commitments.map((commitment) => (
+                <div
+                  key={commitment.id}
+                  className="flex flex-wrap justify-between gap-4 py-4"
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900">
+                      {formatMoney(
+                        Number(commitment.amount),
+                        commitment.currency
+                      )}
+                    </p>
+                    <p className="mt-1 text-sm text-slate-500">
+                      Promised for {formatDate(commitment.promised_date)}
+                    </p>
+                    {commitment.notes && (
+                      <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                        {commitment.notes}
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-sm font-medium capitalize text-teal-800">
+                    {commitment.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {canManage &&
+            !hasPendingCommitment &&
+            !["disputed", "resolved"].includes(collectionCase.status) &&
+            invoice.status === "open" &&
+            Number(invoice.outstanding_amount) > 0 && (
+              <PaymentForm
+                caseId={collectionCase.id}
+                currency={invoice.currency}
+              />
+            )}
+
+          {commitments.length === 0 && !canManage && (
+            <p className="mt-5 text-sm text-slate-500">
+              No payment commitments recorded.
+            </p>
+          )}
+        </section>
 
         <div className="mt-6 grid gap-6 lg:grid-cols-3">
           <section className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-2">
