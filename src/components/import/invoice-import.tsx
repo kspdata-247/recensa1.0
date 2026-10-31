@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { FileSpreadsheet, Upload, AlertCircle, CheckCircle2 } from "lucide-react";
 import {
@@ -11,6 +12,11 @@ import {
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
 
 export function InvoiceImport() {
+  const router = useRouter();
+  const [csvText, setCsvText] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  const [importedCount, setImportedCount] = useState<number | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [filename, setFilename] = useState("");
   const [loading, setLoading] = useState(false);
@@ -18,6 +24,9 @@ export function InvoiceImport() {
 
   async function handleFile(file?: File) {
     setResult(null);
+    setCsvText("");
+    setImportError("");
+    setImportedCount(null);
     setFileError("");
     setFilename(file?.name ?? "");
 
@@ -38,6 +47,7 @@ export function InvoiceImport() {
     try {
       const text = await file.text();
       const parsed = parseInvoiceCsv(text);
+      setCsvText(text);
 
       if (parsed.totalRows === 0 && parsed.errors.length === 0) {
         setFileError("The CSV contains no invoices.");
@@ -48,6 +58,51 @@ export function InvoiceImport() {
       setFileError("Unable to read this CSV file.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function confirmImport() {
+    if (!csvText || !result || result.errors.length > 0 ||
+        result.invoices.length === 0 || result.invoices.length > 500) return;
+
+    setImporting(true);
+    setImportError("");
+
+    try {
+      const response = await fetch("/api/invoices/import", {
+        method: "POST",
+        headers: { "Content-Type": "text/csv" },
+        body: csvText,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        const details = Array.isArray(data.details)
+          ? data.details.slice(0, 3).map(
+              (item: { row: number; message: string }) =>
+                `Row ${item.row}: ${item.message}`
+            ).join("; ")
+          : "";
+
+        const duplicates = Array.isArray(data.duplicates)
+          ? ` Duplicate invoices: ${data.duplicates.join(", ")}`
+          : "";
+
+        setImportError(
+          `${data.error ?? "Import failed."}${duplicates}${details ? ` ${details}` : ""}`
+        );
+        return;
+      }
+
+      setImportedCount(data.imported);
+      setCsvText("");
+      setResult(null);
+      router.refresh();
+    } catch {
+      setImportError("Unable to connect to the import service.");
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -124,6 +179,17 @@ export function InvoiceImport() {
           </div>
         </section>
 
+        {importedCount !== null && (
+          <div role="status" className="mt-8 rounded-xl border border-teal-200 bg-white p-6">
+            <h2 className="font-semibold text-teal-800">
+              Successfully imported {importedCount} invoices
+            </h2>
+            <Link href="/dashboard" className="mt-3 inline-block text-sm font-medium text-teal-700 underline">
+              View updated dashboard
+            </Link>
+          </div>
+        )}
+
         {result && (
           <section className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <div className="border-b border-slate-100 p-6">
@@ -196,9 +262,30 @@ export function InvoiceImport() {
             )}
 
             <div className="border-t border-slate-100 p-6">
-              <p className="text-sm text-slate-500">
-                Preview only. Database import will be enabled after server-side
-                validation and duplicate detection are implemented.
+              {valid && result.invoices.length <= 500 && (
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={() => void confirmImport()}
+                  className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {importing
+                    ? "Importing..."
+                    : `Confirm import of ${result.invoices.length} invoices`}
+                </button>
+              )}
+              {result.invoices.length > 500 && (
+                <p className="text-sm text-rose-700">
+                  Imports are limited to 500 invoices per file.
+                </p>
+              )}
+              {importError && (
+                <p role="alert" className="mt-4 text-sm text-rose-700">
+                  {importError}
+                </p>
+              )}
+              <p className="mt-3 text-sm text-slate-500">
+                Importing invoices does not send customer emails.
               </p>
             </div>
           </section>
