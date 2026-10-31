@@ -554,7 +554,15 @@ async function CaseDetailContent({ id }: { id: string }) {
                 <dt className="text-slate-500">Next follow-up</dt>
                 <dd className="mt-1 font-medium text-slate-900">
                   {collectionCase.next_follow_up_at
-                    ? formatDate(collectionCase.next_follow_up_at)
+                    ? new Intl.DateTimeFormat("en-US", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                        timeZone: "UTC",
+                        timeZoneName: "short",
+                      }).format(new Date(collectionCase.next_follow_up_at))
                     : "Not scheduled"}
                 </dd>
               </div>

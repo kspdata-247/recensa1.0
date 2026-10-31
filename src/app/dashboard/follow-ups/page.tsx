@@ -27,6 +27,7 @@ type CollectionCase = {
   id: string;
   invoice_id: string;
   status: string;
+  next_follow_up_at: string | null;
 };
 
 function formatMoney(value: number, currency: string) {
@@ -78,6 +79,41 @@ function statusClasses(status: string) {
   return "bg-slate-100 text-slate-700";
 }
 
+function followUpSchedule(value: string | null, now: Date) {
+  if (!value) {
+    return { label: "Not scheduled", date: null, overdue: false };
+  }
+
+  const scheduled = new Date(value);
+
+  if (!Number.isFinite(scheduled.getTime())) {
+    return { label: "Invalid schedule", date: null, overdue: false };
+  }
+
+  const date = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+    timeZoneName: "short",
+  }).format(scheduled);
+
+  const scheduledDay = scheduled.toISOString().slice(0, 10);
+  const today = now.toISOString().slice(0, 10);
+
+  if (scheduled.getTime() < now.getTime()) {
+    return { label: "Overdue", date, overdue: true };
+  }
+
+  if (scheduledDay === today) {
+    return { label: "Due today", date, overdue: false };
+  }
+
+  return { label: "Upcoming", date, overdue: false };
+}
+
 async function FollowUpsContent() {
   await connection();
 
@@ -108,7 +144,8 @@ async function FollowUpsContent() {
 
   const organizationId = memberships[0].organization_id;
   const canManage = ["owner", "admin"].includes(memberships[0].role);
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
 
   const { data: invoices, error: invoiceError } = await supabase
     .from("invoices")
@@ -128,7 +165,7 @@ async function FollowUpsContent() {
 
   const { data: cases, error: caseError } = await supabase
     .from("collection_cases")
-    .select("id,invoice_id,status")
+    .select("id,invoice_id,status,next_follow_up_at")
     .eq("organization_id", organizationId)
     .limit(1000);
 
@@ -234,6 +271,7 @@ async function FollowUpsContent() {
                       Outstanding
                     </th>
                     <th className="px-6 py-4 font-semibold">Collection status</th>
+                    <th className="px-6 py-4 font-semibold">Next follow-up</th>
                     <th className="px-6 py-4 text-right font-semibold">Action</th>
                   </tr>
                 </thead>
@@ -245,6 +283,10 @@ async function FollowUpsContent() {
 
                     const collectionCase = caseByInvoice.get(invoice.id);
                     const status = collectionCase?.status ?? "not_started";
+                    const schedule = followUpSchedule(
+                      collectionCase?.next_follow_up_at ?? null,
+                      now
+                    );
 
                     return (
                       <tr key={invoice.id} className="hover:bg-slate-50">
@@ -285,6 +327,24 @@ async function FollowUpsContent() {
                               ? "Not started"
                               : statusLabel(status)}
                           </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span
+                            className={`text-xs font-semibold ${
+                              schedule.overdue
+                                ? "text-red-700"
+                                : schedule.label === "Due today"
+                                  ? "text-amber-700"
+                                  : "text-slate-600"
+                            }`}
+                          >
+                            {schedule.label}
+                          </span>
+                          {schedule.date && (
+                            <p className="mt-1 whitespace-nowrap text-xs text-slate-500">
+                              {schedule.date}
+                            </p>
+                          )}
                         </td>
                         <td className="px-6 py-4 text-right">
                           {collectionCase ? (
