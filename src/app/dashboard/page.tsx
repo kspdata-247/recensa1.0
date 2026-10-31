@@ -202,6 +202,12 @@ async function DashboardPageContent() {
 
           <div className="flex items-center gap-4">
             <Link
+              href="/dashboard/customers"
+              className="text-sm font-medium text-slate-600 hover:text-teal-700"
+            >
+              Customers
+            </Link>
+            <Link
               href="/dashboard/import"
               className="inline-flex items-center rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800"
             >
