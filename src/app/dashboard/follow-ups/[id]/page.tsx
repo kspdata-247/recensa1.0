@@ -11,6 +11,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { ActivityForm } from "./activity-form";
 
 type CaseRecord = {
   id: string;
@@ -98,7 +99,7 @@ async function CaseDetailContent({ id }: { id: string }) {
 
   const { data: memberships, error: membershipError } = await supabase
     .from("organization_members")
-    .select("organization_id")
+    .select("organization_id,role")
     .eq("user_id", user.id)
     .limit(1);
 
@@ -111,6 +112,7 @@ async function CaseDetailContent({ id }: { id: string }) {
   }
 
   const organizationId = memberships[0].organization_id;
+  const canManage = ["owner", "admin"].includes(memberships[0].role);
 
   const { data: caseData, error: caseError } = await supabase
     .from("collection_cases")
@@ -268,6 +270,17 @@ async function CaseDetailContent({ id }: { id: string }) {
                 Activity history
               </h2>
             </div>
+
+            {canManage && (
+              <ActivityForm
+                caseId={collectionCase.id}
+                allowManualContact={
+                  !["disputed", "resolved"].includes(collectionCase.status) &&
+                  invoice.status === "open" &&
+                  Number(invoice.outstanding_amount) > 0
+                }
+              />
+            )}
 
             {activities.length === 0 ? (
               <div className="mt-8 rounded-xl bg-slate-50 px-5 py-10 text-center">
