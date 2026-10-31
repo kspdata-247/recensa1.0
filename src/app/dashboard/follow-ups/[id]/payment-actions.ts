@@ -104,3 +104,99 @@ export async function createPaymentCommitment(formData: FormData) {
   revalidatePath("/dashboard/follow-ups");
   redirect(`/dashboard/follow-ups/${caseId}`);
 }
+
+export async function updatePaymentCommitment(formData: FormData) {
+  const caseId = formData.get("case_id");
+  const commitmentId = formData.get("commitment_id");
+  const outcome = formData.get("outcome");
+  const notes = formData.get("outcome_notes");
+
+  if (
+    typeof caseId !== "string" ||
+    !UUID.test(caseId) ||
+    typeof commitmentId !== "string" ||
+    !UUID.test(commitmentId)
+  ) {
+    throw new Error("Invalid payment commitment.");
+  }
+
+  if (
+    outcome !== "fulfilled" &&
+    outcome !== "missed" &&
+    outcome !== "cancelled"
+  ) {
+    throw new Error("Invalid commitment outcome.");
+  }
+
+  if (
+    typeof notes !== "string" ||
+    notes.trim().length < 1 ||
+    notes.trim().length > 5000
+  ) {
+    throw new Error("An explanation of 1 to 5000 characters is required.");
+  }
+
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) redirect("/login");
+
+  const { data: memberships, error: membershipError } = await supabase
+    .from("organization_members")
+    .select("organization_id,role")
+    .eq("user_id", user.id)
+    .limit(1);
+
+  if (membershipError || !memberships?.length) {
+    throw new Error("Unable to verify company membership.");
+  }
+
+  const membership = memberships[0];
+
+  if (!["owner", "admin"].includes(membership.role)) {
+    throw new Error("You cannot update payment commitments.");
+  }
+
+  const { data: commitment, error: commitmentError } = await supabase
+    .from("payment_commitments")
+    .select("id,case_id,status")
+    .eq("id", commitmentId)
+    .eq("case_id", caseId)
+    .eq("organization_id", membership.organization_id)
+    .maybeSingle();
+
+  if (commitmentError || !commitment) {
+    throw new Error("Payment commitment not found.");
+  }
+
+  if (commitment.status !== "pending") {
+    throw new Error("This commitment has already been finalized.");
+  }
+
+  const { data: updatedCaseId, error: updateError } = await supabase.rpc(
+    "update_payment_commitment",
+    {
+      target_organization_id: membership.organization_id,
+      target_commitment_id: commitmentId,
+      target_status: outcome,
+      outcome_notes: notes.trim(),
+    }
+  );
+
+  if (updateError) {
+    throw new Error(updateError.message);
+  }
+
+  if (updatedCaseId !== caseId) {
+    throw new Error("Unexpected collection case returned.");
+  }
+
+  revalidatePath(`/dashboard/follow-ups/${caseId}`);
+  revalidatePath("/dashboard/follow-ups");
+
+  redirect(`/dashboard/follow-ups/${caseId}`);
+}

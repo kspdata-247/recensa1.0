@@ -13,6 +13,7 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { ActivityForm } from "./activity-form";
 import { PaymentForm } from "./payment-form";
+import { PaymentOutcomeForm } from "./payment-outcome-form";
 
 type CaseRecord = {
   id: string;
@@ -319,6 +320,12 @@ async function CaseDetailContent({ id }: { id: string }) {
                       <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
                         {commitment.notes}
                       </p>
+                    )}
+                    {canManage && commitment.status === "pending" && (
+                      <PaymentOutcomeForm
+                        caseId={collectionCase.id}
+                        commitmentId={commitment.id}
+                      />
                     )}
                   </div>
                   <span className="text-sm font-medium capitalize text-teal-800">
