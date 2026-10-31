@@ -130,6 +130,40 @@ try {
   if (caseError) throw caseError;
   caseId = createdCase;
 
+  // Schedule an appointment before recording any activity.
+  const scheduledAt = new Date(
+    Date.now() + 7 * 24 * 60 * 60 * 1000
+  ).toISOString();
+
+  const { error: scheduleError } = await a.rpc(
+    "schedule_collection_follow_up",
+    {
+      target_organization_id: orgA.organization_id,
+      target_case_id: caseId,
+      target_follow_up_at: scheduledAt,
+    }
+  );
+
+  if (scheduleError) throw scheduleError;
+
+  const { data: scheduledCase, error: scheduledReadError } = await a
+    .from("collection_cases")
+    .select("next_follow_up_at")
+    .eq("id", caseId)
+    .single();
+
+  if (scheduledReadError) throw scheduledReadError;
+
+  if (
+    !scheduledCase.next_follow_up_at ||
+    new Date(scheduledCase.next_follow_up_at).getTime() !==
+      new Date(scheduledAt).getTime()
+  ) {
+    throw new Error("FAIL: Scheduled follow-up was not saved");
+  }
+
+  console.log("PASS: Follow-up scheduled before activity");
+
   const { data: noteId, error: noteError } = await a.rpc(
     "record_collection_activity",
     {
@@ -175,6 +209,26 @@ try {
 
   console.log("PASS: Internal note does not count as contact");
 
+  const { data: afterNoteSchedule, error: noteScheduleError } = await a
+    .from("collection_cases")
+    .select("next_follow_up_at")
+    .eq("id", caseId)
+    .single();
+
+  if (noteScheduleError) throw noteScheduleError;
+
+  if (
+    !afterNoteSchedule.next_follow_up_at ||
+    new Date(afterNoteSchedule.next_follow_up_at).getTime() !==
+      new Date(scheduledAt).getTime()
+  ) {
+    throw new Error("FAIL: Internal note changed scheduled follow-up");
+  }
+
+  console.log("PASS: Internal note preserves scheduled follow-up");
+
+
+
   const { error: contactError } = await a.rpc(
     "record_collection_activity",
     {
@@ -200,6 +254,27 @@ try {
   }
 
   console.log("PASS: Manual contact updates last-contact timestamp");
+
+  const { data: completedCase, error: completedCaseError } = await a
+    .from("collection_cases")
+    .select("status,next_follow_up_at")
+    .eq("id", caseId)
+    .single();
+
+  if (completedCaseError) throw completedCaseError;
+
+  if (completedCase.next_follow_up_at !== null) {
+    throw new Error("FAIL: Manual contact did not clear appointment");
+  }
+
+  if (completedCase.status !== "awaiting_reply") {
+    throw new Error("FAIL: Manual contact did not set awaiting_reply");
+  }
+
+  console.log("PASS: Manual contact clears scheduled appointment");
+  console.log("PASS: Manual contact transitions case to awaiting_reply");
+
+
 
   const { error: foreignError } = await b.rpc(
     "record_collection_activity",
