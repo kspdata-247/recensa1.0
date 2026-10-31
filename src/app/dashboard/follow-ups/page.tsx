@@ -194,6 +194,94 @@ async function FollowUpsContent() {
     (invoice) => caseByInvoice.get(invoice.id)?.status === "payment_promised"
   ).length;
 
+  type QueueItem = {
+    invoice: Invoice;
+    collectionCase: CollectionCase | null;
+    priority: number;
+    label: string;
+    scheduledAt: string | null;
+  };
+
+  const actionItems: QueueItem[] = [];
+  const upcomingItems: QueueItem[] = [];
+
+  for (const invoice of overdueInvoices) {
+    const collectionCase = caseByInvoice.get(invoice.id) ?? null;
+
+    if (!collectionCase) {
+      actionItems.push({
+        invoice,
+        collectionCase: null,
+        priority: 4,
+        label: "Start collection case",
+        scheduledAt: null,
+      });
+      continue;
+    }
+
+    if (
+      ["disputed", "resolved", "payment_promised"].includes(
+        collectionCase.status
+      )
+    ) {
+      continue;
+    }
+
+    const scheduledAt = collectionCase.next_follow_up_at;
+    const scheduledTime = scheduledAt
+      ? new Date(scheduledAt).getTime()
+      : null;
+
+    if (scheduledTime !== null && Number.isFinite(scheduledTime)) {
+      if (scheduledTime <= now.getTime()) {
+        actionItems.push({
+          invoice,
+          collectionCase,
+          priority: 1,
+          label: "Follow-up overdue",
+          scheduledAt,
+        });
+      } else if (scheduledAt!.slice(0, 10) === today) {
+        actionItems.push({
+          invoice,
+          collectionCase,
+          priority: 2,
+          label: "Follow up today",
+          scheduledAt,
+        });
+      } else {
+        upcomingItems.push({
+          invoice,
+          collectionCase,
+          priority: 5,
+          label: "Upcoming",
+          scheduledAt,
+        });
+      }
+      continue;
+    }
+
+    actionItems.push({
+      invoice,
+      collectionCase,
+      priority: 3,
+      label: "Schedule follow-up",
+      scheduledAt: null,
+    });
+  }
+
+  actionItems.sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      (a.scheduledAt ?? a.invoice.due_date).localeCompare(
+        b.scheduledAt ?? b.invoice.due_date
+      )
+  );
+
+  upcomingItems.sort((a, b) =>
+    (a.scheduledAt ?? "").localeCompare(b.scheduledAt ?? "")
+  );
+
   return (
     <main className="min-h-screen bg-slate-50">
       <div className="mx-auto max-w-7xl px-6 py-10">
@@ -244,6 +332,145 @@ async function FollowUpsContent() {
             </div>
           ))}
         </div>
+
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-100 px-6 py-5">
+            <h2 className="text-lg font-semibold text-slate-900">
+              Action Queue
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Prioritized collection work requiring attention.
+              Scheduled future follow-ups are listed separately.
+            </p>
+          </div>
+
+          {actionItems.length === 0 ? (
+            <p className="px-6 py-8 text-sm text-slate-500">
+              No collection actions currently require attention.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {actionItems.map((item) => {
+                const customer = Array.isArray(item.invoice.customers)
+                  ? item.invoice.customers[0]
+                  : item.invoice.customers;
+
+                return (
+                  <div
+                    key={item.invoice.id}
+                    className="flex flex-wrap items-center justify-between gap-4 px-6 py-4"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {customer?.name ?? "Unknown customer"}
+                      </p>
+                      <p className="mt-1 text-sm text-slate-500">
+                        {item.invoice.invoice_number} ·{" "}
+                        {formatMoney(
+                          item.invoice.outstanding_amount,
+                          item.invoice.currency
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4">
+                      <div>
+                        <p className={`text-sm font-semibold ${
+                          item.priority === 1
+                            ? "text-red-700"
+                            : item.priority === 2
+                              ? "text-amber-700"
+                              : "text-slate-700"
+                        }`}>
+                          {item.label}
+                        </p>
+                        {item.scheduledAt && (
+                          <p className="mt-1 text-xs text-slate-500">
+                            {followUpSchedule(item.scheduledAt, now).date}
+                          </p>
+                        )}
+                      </div>
+
+                      {item.collectionCase ? (
+                        <Link
+                          href={`/dashboard/follow-ups/${item.collectionCase.id}`}
+                          className="rounded-lg border border-teal-200 px-4 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                        >
+                          View case
+                        </Link>
+                      ) : canManage ? (
+                        <form action={startCollectionCase}>
+                          <input
+                            type="hidden"
+                            name="invoice_id"
+                            value={item.invoice.id}
+                          />
+                          <button
+                            type="submit"
+                            className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+                          >
+                            Start case
+                          </button>
+                        </form>
+                      ) : (
+                        <span className="text-sm text-slate-400">
+                          No case
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {upcomingItems.length > 0 && (
+          <section className="mt-6 rounded-2xl border border-slate-200 bg-white">
+            <div className="border-b border-slate-100 px-6 py-5">
+              <h2 className="font-semibold text-slate-900">
+                Upcoming follow-ups
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Scheduled collection work that is not yet due.
+              </p>
+            </div>
+
+            <div className="divide-y divide-slate-100">
+              {upcomingItems.map((item) => {
+                const customer = Array.isArray(item.invoice.customers)
+                  ? item.invoice.customers[0]
+                  : item.invoice.customers;
+
+                return (
+                  <div
+                    key={item.invoice.id}
+                    className="flex flex-wrap items-center justify-between gap-4 px-6 py-4"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {customer?.name ?? "Unknown customer"}
+                      </p>
+                      <p className="mt-1 text-sm text-slate-500">
+                        {item.invoice.invoice_number} ·{" "}
+                        {followUpSchedule(item.scheduledAt, now).date}
+                      </p>
+                    </div>
+
+                    {item.collectionCase && (
+                      <Link
+                        href={`/dashboard/follow-ups/${item.collectionCase.id}`}
+                        className="text-sm font-semibold text-teal-700 hover:text-teal-900"
+                      >
+                        View case
+                      </Link>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         <div className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-6 py-5">
