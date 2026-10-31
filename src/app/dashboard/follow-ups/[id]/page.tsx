@@ -1,0 +1,357 @@
+import Link from "next/link";
+import { Suspense } from "react";
+import { redirect, notFound } from "next/navigation";
+import { connection } from "next/server";
+import {
+  ArrowLeft,
+  CalendarDays,
+  ClipboardList,
+  FileText,
+  History,
+  UserRound,
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/server";
+
+type CaseRecord = {
+  id: string;
+  invoice_id: string;
+  status: string;
+  created_at: string;
+  last_contact_at: string | null;
+  next_follow_up_at: string | null;
+};
+
+type InvoiceRecord = {
+  id: string;
+  invoice_number: string;
+  customer_id: string;
+  currency: string;
+  total_amount: number;
+  outstanding_amount: number;
+  issue_date: string;
+  due_date: string;
+  status: string;
+};
+
+type CustomerRecord = {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+};
+
+type ActivityRecord = {
+  id: string;
+  activity_type: string;
+  content: string;
+  occurred_at: string;
+};
+
+function formatMoney(amount: number, currency: string) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+  }).format(amount);
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${value.slice(0, 10)}T00:00:00Z`));
+}
+
+function statusLabel(value: string) {
+  const labels: Record<string, string> = {
+    not_contacted: "Not contacted",
+    follow_up_due: "Follow-up due",
+    awaiting_reply: "Awaiting reply",
+    payment_promised: "Payment promised",
+    disputed: "Disputed",
+    resolved: "Resolved",
+  };
+
+  return labels[value] ?? value.replaceAll("_", " ");
+}
+
+async function CaseDetailContent({ id }: { id: string }) {
+  await connection();
+
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    redirect("/login");
+  }
+
+  const { data: memberships, error: membershipError } = await supabase
+    .from("organization_members")
+    .select("organization_id")
+    .eq("user_id", user.id)
+    .limit(1);
+
+  if (membershipError) {
+    throw new Error("Unable to verify company membership.");
+  }
+
+  if (!memberships?.length) {
+    redirect("/onboarding");
+  }
+
+  const organizationId = memberships[0].organization_id;
+
+  const { data: caseData, error: caseError } = await supabase
+    .from("collection_cases")
+    .select(
+      "id,invoice_id,status,created_at,last_contact_at,next_follow_up_at"
+    )
+    .eq("id", id)
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+
+  if (caseError) {
+    throw new Error("Unable to load collection case.");
+  }
+
+  if (!caseData) {
+    notFound();
+  }
+
+  const collectionCase = caseData as CaseRecord;
+
+  const { data: invoiceData, error: invoiceError } = await supabase
+    .from("invoices")
+    .select(
+      "id,invoice_number,customer_id,currency,total_amount,outstanding_amount,issue_date,due_date,status"
+    )
+    .eq("id", collectionCase.invoice_id)
+    .eq("organization_id", organizationId)
+    .single();
+
+  if (invoiceError || !invoiceData) {
+    throw new Error("Unable to load case invoice.");
+  }
+
+  const invoice = invoiceData as InvoiceRecord;
+
+  const [
+    { data: customerData, error: customerError },
+    { data: activityData, error: activityError },
+  ] = await Promise.all([
+    supabase
+      .from("customers")
+      .select("id,name,email,phone")
+      .eq("id", invoice.customer_id)
+      .eq("organization_id", organizationId)
+      .single(),
+    supabase
+      .from("collection_activities")
+      .select("id,activity_type,content,occurred_at")
+      .eq("organization_id", organizationId)
+      .eq("case_id", collectionCase.id)
+      .order("occurred_at", { ascending: false })
+      .limit(100),
+  ]);
+
+  if (customerError || !customerData) {
+    throw new Error("Unable to load customer.");
+  }
+
+  if (activityError) {
+    throw new Error("Unable to load activity history.");
+  }
+
+  const customer = customerData as CustomerRecord;
+  const activities = (activityData ?? []) as ActivityRecord[];
+
+  return (
+    <main className="min-h-screen bg-slate-50">
+      <div className="mx-auto max-w-6xl px-6 py-10">
+        <Link
+          href="/dashboard/follow-ups"
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-teal-700"
+        >
+          <ArrowLeft size={16} />
+          Back to Follow-up Desk
+        </Link>
+
+        <div className="mt-8 flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-3">
+              <ClipboardList size={27} className="text-teal-700" />
+              <h1 className="text-3xl font-semibold tracking-tight text-slate-900">
+                Collection case
+              </h1>
+            </div>
+            <p className="mt-3 text-sm text-slate-500">
+              Invoice {invoice.invoice_number}
+            </p>
+          </div>
+
+          <span className="rounded-full bg-teal-50 px-4 py-2 text-sm font-semibold text-teal-800">
+            {statusLabel(collectionCase.status)}
+          </span>
+        </div>
+
+        <div className="mt-8 grid gap-5 md:grid-cols-3">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6">
+            <div className="flex items-center gap-2 text-slate-500">
+              <UserRound size={18} />
+              <span className="text-sm font-medium">Customer</span>
+            </div>
+
+            <Link
+              href={`/dashboard/customers/${customer.id}`}
+              className="mt-4 block text-lg font-semibold text-slate-900 hover:text-teal-700"
+            >
+              {customer.name}
+            </Link>
+
+            <p className="mt-2 text-sm text-slate-500">
+              {customer.email ?? "No email provided"}
+            </p>
+            {customer.phone && (
+              <p className="mt-1 text-sm text-slate-500">{customer.phone}</p>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6">
+            <div className="flex items-center gap-2 text-slate-500">
+              <FileText size={18} />
+              <span className="text-sm font-medium">Outstanding balance</span>
+            </div>
+
+            <p className="mt-4 text-3xl font-semibold tabular-nums text-slate-900">
+              {formatMoney(invoice.outstanding_amount, invoice.currency)}
+            </p>
+
+            <p className="mt-2 text-sm text-slate-500">
+              Invoice total: {formatMoney(invoice.total_amount, invoice.currency)}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6">
+            <div className="flex items-center gap-2 text-slate-500">
+              <CalendarDays size={18} />
+              <span className="text-sm font-medium">Invoice dates</span>
+            </div>
+
+            <p className="mt-4 text-sm text-slate-700">
+              Issued: {formatDate(invoice.issue_date)}
+            </p>
+            <p className="mt-2 text-sm text-slate-700">
+              Due: {formatDate(invoice.due_date)}
+            </p>
+            <p className="mt-2 text-sm text-slate-500">
+              Invoice status: {invoice.status}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-6 grid gap-6 lg:grid-cols-3">
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-2">
+            <div className="flex items-center gap-2">
+              <History size={19} className="text-teal-700" />
+              <h2 className="font-semibold text-slate-900">
+                Activity history
+              </h2>
+            </div>
+
+            {activities.length === 0 ? (
+              <div className="mt-8 rounded-xl bg-slate-50 px-5 py-10 text-center">
+                <p className="font-medium text-slate-700">
+                  No activity recorded yet
+                </p>
+                <p className="mt-2 text-sm text-slate-500">
+                  Notes, contacts, payment commitments, and disputes
+                  will appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-6 divide-y divide-slate-100">
+                {activities.map((activity) => (
+                  <div key={activity.id} className="py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-slate-800">
+                        {statusLabel(activity.activity_type)}
+                      </p>
+                      <span className="text-xs text-slate-500">
+                        {new Date(activity.occurred_at).toLocaleString("en-US")}
+                      </span>
+                    </div>
+                    <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                      {activity.content}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <aside className="rounded-2xl border border-slate-200 bg-white p-6">
+            <h2 className="font-semibold text-slate-900">Case details</h2>
+
+            <dl className="mt-6 space-y-5 text-sm">
+              <div>
+                <dt className="text-slate-500">Created</dt>
+                <dd className="mt-1 font-medium text-slate-900">
+                  {formatDate(collectionCase.created_at)}
+                </dd>
+              </div>
+
+              <div>
+                <dt className="text-slate-500">Last contact</dt>
+                <dd className="mt-1 font-medium text-slate-900">
+                  {collectionCase.last_contact_at
+                    ? formatDate(collectionCase.last_contact_at)
+                    : "Not contacted"}
+                </dd>
+              </div>
+
+              <div>
+                <dt className="text-slate-500">Next follow-up</dt>
+                <dd className="mt-1 font-medium text-slate-900">
+                  {collectionCase.next_follow_up_at
+                    ? formatDate(collectionCase.next_follow_up_at)
+                    : "Not scheduled"}
+                </dd>
+              </div>
+            </dl>
+
+            <p className="mt-8 border-t border-slate-100 pt-5 text-xs leading-5 text-slate-500">
+              Starting a case does not send a message or modify
+              the invoice balance.
+            </p>
+          </aside>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+async function CaseRouteContent({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  return <CaseDetailContent id={id} />;
+}
+
+export default function CaseDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  return (
+    <Suspense fallback={<div className="p-10">Loading collection case...</div>}>
+      <CaseRouteContent params={params} />
+    </Suspense>
+  );
+}

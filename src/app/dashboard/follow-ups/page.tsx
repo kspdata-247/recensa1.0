@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { ArrowLeft, ClipboardList } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { startCollectionCase } from "./actions";
 
 type Customer = {
   id: string;
@@ -93,7 +94,7 @@ async function FollowUpsContent() {
 
   const { data: memberships, error: membershipError } = await supabase
     .from("organization_members")
-    .select("organization_id")
+    .select("organization_id,role")
     .eq("user_id", user.id)
     .limit(1);
 
@@ -106,6 +107,7 @@ async function FollowUpsContent() {
   }
 
   const organizationId = memberships[0].organization_id;
+  const canManage = ["owner", "admin"].includes(memberships[0].role);
   const today = new Date().toISOString().slice(0, 10);
 
   const { data: invoices, error: invoiceError } = await supabase
@@ -232,6 +234,7 @@ async function FollowUpsContent() {
                       Outstanding
                     </th>
                     <th className="px-6 py-4 font-semibold">Collection status</th>
+                    <th className="px-6 py-4 text-right font-semibold">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -283,6 +286,34 @@ async function FollowUpsContent() {
                               : statusLabel(status)}
                           </span>
                         </td>
+                        <td className="px-6 py-4 text-right">
+                          {collectionCase ? (
+                            <Link
+                              href={`/dashboard/follow-ups/${collectionCase.id}`}
+                              className="font-semibold text-teal-700 hover:text-teal-900"
+                            >
+                              View case
+                            </Link>
+                          ) : canManage ? (
+                            <form action={startCollectionCase}>
+                              <input
+                                type="hidden"
+                                name="invoice_id"
+                                value={invoice.id}
+                              />
+                              <button
+                                type="submit"
+                                className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                              >
+                                Start case
+                              </button>
+                            </form>
+                          ) : (
+                            <span className="text-xs text-slate-400">
+                              No case
+                            </span>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -293,8 +324,8 @@ async function FollowUpsContent() {
         </div>
 
         <p className="mt-5 text-xs text-slate-500">
-          This view displays up to 1,000 overdue invoices. Collection actions
-          will be added in the next stage.
+          This view displays up to 1,000 overdue invoices. Starting a case
+          does not contact the customer or change the invoice balance.
         </p>
       </div>
     </main>
