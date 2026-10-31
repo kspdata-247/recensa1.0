@@ -247,7 +247,7 @@ export function InvoiceImport() {
                         <td className="px-5 py-4">{invoice.invoice_number}</td>
                         <td className="px-5 py-4">{invoice.due_date}</td>
                         <td className="px-5 py-4 text-right font-medium">
-                          {invoice.outstanding_amount.toFixed(2)} {invoice.currency}
+                          {Number(invoice.outstanding_amount).toFixed(2)} {invoice.currency}
                         </td>
                       </tr>
                     ))}

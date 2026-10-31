@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -199,7 +200,15 @@ async function DashboardPageContent() {
             recensa<span className="text-teal-600">.</span>
           </div>
 
-          <LogoutButton />
+          <div className="flex items-center gap-4">
+            <Link
+              href="/dashboard/import"
+              className="inline-flex items-center rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800"
+            >
+              Import invoices
+            </Link>
+            <LogoutButton />
+          </div>
         </div>
       </header>
 
@@ -412,8 +421,7 @@ async function DashboardPageContent() {
         </section>
 
         <p className="mt-6 text-xs text-slate-400">
-          Showing up to 1,000 outstanding invoices. Accounting integrations
-          and CSV imports are coming next.
+          Showing up to 1,000 outstanding invoices. Accounting integrations are planned.
         </p>
       </div>
     </main>

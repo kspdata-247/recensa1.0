@@ -104,8 +104,8 @@ export async function POST(request: Request) {
       customer_email: invoice.customer_email,
       invoice_number: invoice.invoice_number,
       currency: invoice.currency,
-      total_amount: invoice.total_amount.toFixed(2),
-      outstanding_amount: invoice.outstanding_amount.toFixed(2),
+      total_amount: invoice.total_amount,
+      outstanding_amount: invoice.outstanding_amount,
       issue_date: invoice.issue_date,
       due_date: invoice.due_date,
     }));
@@ -119,7 +119,12 @@ export async function POST(request: Request) {
     );
 
     if (importError) {
-      console.error("Invoice import failed:", importError.code);
+      console.error("Invoice import failed:", {
+        code: importError.code,
+        message: importError.message,
+        details: importError.details,
+        hint: importError.hint,
+      });
 
       return NextResponse.json(
         { error: "Import failed. No invoices were saved. Check for duplicates or invalid data." },

@@ -6,8 +6,8 @@ export type ParsedInvoice = {
   customer_email: string | null;
   invoice_number: string;
   currency: string;
-  total_amount: number;
-  outstanding_amount: number;
+  total_amount: string;
+  outstanding_amount: string;
   issue_date: string | null;
   due_date: string;
 };
@@ -123,25 +123,29 @@ export function parseInvoiceCsv(csv: string): ImportResult {
       rowErrors.push("Amounts must be nonnegative numbers with up to two decimals");
     }
 
-    const total_amount = Number(totalRaw);
-    const outstanding_amount = Number(outstandingRaw);
+    const amountToCents = (value: string): bigint => {
+      const [whole, fraction = ""] = value.split(".");
+      return BigInt(whole) * BigInt(100) +
+        BigInt(fraction.padEnd(2, "0") || "0");
+    };
 
-    if (
-      Number.isFinite(total_amount) &&
-      Number.isFinite(outstanding_amount) &&
-      outstanding_amount > total_amount
-    ) {
-      rowErrors.push("Outstanding amount exceeds total amount");
+    if (validAmount(totalRaw) && validAmount(outstandingRaw)) {
+      const totalCents = amountToCents(totalRaw);
+      const outstandingCents = amountToCents(outstandingRaw);
+      const maximumCents = BigInt("999999999999999999");
+
+      if (totalCents > maximumCents ||
+          outstandingCents > maximumCents) {
+        rowErrors.push("Amount exceeds supported precision");
+      }
+
+      if (outstandingCents > totalCents) {
+        rowErrors.push("Outstanding amount exceeds total amount");
+      }
     }
 
-    if (
-      !Number.isSafeInteger(Math.round(total_amount * 100)) ||
-      !Number.isSafeInteger(Math.round(outstanding_amount * 100)) ||
-      totalRaw.replace(".", "").length > 18 ||
-      outstandingRaw.replace(".", "").length > 18
-    ) {
-      rowErrors.push("Amount exceeds supported precision");
-    }
+    const total_amount = totalRaw;
+    const outstanding_amount = outstandingRaw;
 
     if (!validDate(due_date)) {
       rowErrors.push("Due date must be a valid YYYY-MM-DD date");
