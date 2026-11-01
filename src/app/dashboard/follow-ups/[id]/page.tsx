@@ -1,3 +1,5 @@
+import { DeleteDraftButton } from "./delete-draft-button";
+import GenerateReminderForm from "./generate-reminder-form";
 import Link from "next/link";
 import { Suspense } from "react";
 import { redirect, notFound } from "next/navigation";
@@ -508,107 +510,111 @@ async function CaseDetailContent({ id }: { id: string }) {
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex items-center gap-2">
             <FileText size={19} className="text-teal-700" />
-            <h2 className="text-lg font-semibold text-slate-900">
-              Communication Desk
-            </h2>
+            <h2 className="text-lg font-semibold text-slate-900">Communication Desk</h2>
           </div>
-
           <p className="mt-2 text-sm text-slate-500">
-            Prepare and approve customer payment reminders.
-            Messages remain internal and are not sent.
+            Prepare and approve customer payment reminders. Messages remain internal and are not sent.
           </p>
 
-          {canManage &&
-          !hasActiveDispute &&
-          !hasPendingCommitment &&
-          !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
-          invoice.status === "open" &&
-          Number(invoice.outstanding_amount) > 0 ? (
-            <div className="mt-6">
-              <h3 className="font-semibold text-slate-900">
-                New message draft
-              </h3>
-              <MessageDraftForm caseId={collectionCase.id} />
+          {canManage && !hasActiveDispute && !hasPendingCommitment &&
+           !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+           invoice.status === "open" && Number(invoice.outstanding_amount) > 0 ? (
+            <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50 p-4">
+              <h3 className="font-semibold text-slate-900">Generate payment reminder</h3>
+              <p className="mt-1 text-sm text-slate-600">
+                Prepare a personalized reminder using invoice details and collection history.
+              </p>
+              <GenerateReminderForm caseId={collectionCase.id} />
             </div>
           ) : (
-            <p className="mt-5 text-sm text-slate-500">
-              Routine message drafting is unavailable for this case.
-            </p>
+            <p className="mt-5 text-sm text-slate-500">Routine message drafting is unavailable for this case.</p>
           )}
 
-          <div className="mt-8">
-            <h3 className="font-semibold text-slate-900">
-              Saved messages
-            </h3>
-
+          <div className="mt-5">
+            <h3 className="font-semibold text-slate-900">Latest saved message</h3>
             {messageDrafts.length === 0 ? (
-              <p className="mt-3 text-sm text-slate-500">
-                No messages prepared yet.
-              </p>
+              <p className="mt-3 text-sm text-slate-500">No messages prepared yet.</p>
             ) : (
-              <div className="mt-4 space-y-5">
-                {messageDrafts.map((draft) => (
-                  <div
-                    key={draft.id}
-                    className="rounded-xl border border-slate-200 p-5"
-                  >
+              <div className="mt-3 rounded-xl border border-slate-200 p-5">
+                {(() => {
+                  const draft = messageDrafts[0];
+                  return <>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <p className="font-medium text-slate-900">
-                          {draft.subject}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          Created {new Date(draft.created_at).toLocaleString("en-US")}
-                        </p>
+                        <p className="font-medium text-slate-900">{draft.subject}</p>
+                        <p className="mt-1 text-xs text-slate-500">Created {new Date(draft.created_at).toLocaleString("en-US")}</p>
                       </div>
-
                       <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">
                         {draft.status === "approved" ? "Approved · Not sent" : "Draft · Not sent"}
                       </span>
                     </div>
-
-                    <div className="mt-4 whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
-                      {draft.body}
-                    </div>
-
-                    {canManage &&
-                    !hasActiveDispute &&
-                    !hasPendingCommitment &&
-                    !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
-                    invoice.status === "open" &&
-                    Number(invoice.outstanding_amount) > 0 && (
-                      <div className="mt-5 border-t border-slate-200 pt-4">
-                        <details>
-                          <summary className="cursor-pointer text-sm font-semibold text-teal-700">
-                            Edit message
-                          </summary>
-                          <MessageDraftForm
-                            caseId={collectionCase.id}
-                            draftId={draft.id}
-                            initialSubject={draft.subject}
-                            initialBody={draft.body}
-                          />
+                    <div className="mt-4 whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{draft.body}</div>
+                    {canManage && !hasActiveDispute && !hasPendingCommitment &&
+                     !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+                     invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && (
+                      <div className="mt-4 flex flex-wrap items-start gap-3 border-t border-slate-200 pt-4">
+                        <details className="w-full">
+                          <summary className="cursor-pointer text-sm font-semibold text-teal-700">Edit message</summary>
+                          <MessageDraftForm caseId={collectionCase.id} draftId={draft.id} initialSubject={draft.subject} initialBody={draft.body} />
                         </details>
-
-                        {draft.status === "draft" && (
-                          <form action={approveMessageDraft} className="mt-4">
+                        {draft.status === "draft" && <>
+                          <form action={approveMessageDraft}>
                             <input type="hidden" name="case_id" value={collectionCase.id} />
                             <input type="hidden" name="draft_id" value={draft.id} />
-                            <button
-                              type="submit"
-                              className="rounded-xl border border-teal-700 px-4 py-2.5 text-sm font-semibold text-teal-700 hover:bg-teal-50"
-                            >
-                              Approve draft
-                            </button>
+                            <button type="submit" className="rounded-xl border border-teal-700 px-4 py-2.5 text-sm font-semibold text-teal-700 hover:bg-teal-50">Approve draft</button>
                           </form>
-                        )}
+                          <DeleteDraftButton caseId={collectionCase.id} draftId={draft.id} />
+                        </>}
                       </div>
                     )}
-                  </div>
-                ))}
+                  </>;
+                })()}
               </div>
             )}
           </div>
+
+          {messageDrafts.length > 1 && <details className="mt-7 border-t border-slate-200 pt-5">
+            <summary className="cursor-pointer font-semibold text-slate-900">Previous messages ({messageDrafts.length - 1})</summary>
+            <div className="mt-4 space-y-4">
+              {messageDrafts.slice(1).map((draft) => <div key={draft.id} className="rounded-xl border border-slate-200 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-medium text-slate-900">{draft.subject}</p>
+                    <p className="mt-1 text-xs text-slate-500">Created {new Date(draft.created_at).toLocaleString("en-US")}</p>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{draft.status === "approved" ? "Approved · Not sent" : "Draft · Not sent"}</span>
+                </div>
+                <div className="mt-4 whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{draft.body}</div>
+                {canManage && !hasActiveDispute && !hasPendingCommitment &&
+                 !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+                 invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && (
+                  <div className="mt-4 flex flex-wrap items-start gap-3 border-t border-slate-200 pt-4">
+                    <details className="w-full">
+                      <summary className="cursor-pointer text-sm font-semibold text-teal-700">Edit message</summary>
+                      <MessageDraftForm caseId={collectionCase.id} draftId={draft.id} initialSubject={draft.subject} initialBody={draft.body} />
+                    </details>
+                    {draft.status === "draft" && <>
+                      <form action={approveMessageDraft}>
+                        <input type="hidden" name="case_id" value={collectionCase.id} />
+                        <input type="hidden" name="draft_id" value={draft.id} />
+                        <button type="submit" className="rounded-xl border border-teal-700 px-4 py-2.5 text-sm font-semibold text-teal-700 hover:bg-teal-50">Approve draft</button>
+                      </form>
+                      <DeleteDraftButton caseId={collectionCase.id} draftId={draft.id} />
+                    </>}
+                  </div>
+                )}
+              </div>)}
+            </div>
+          </details>}
+
+          {canManage && !hasActiveDispute && !hasPendingCommitment &&
+           !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+           invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && (
+            <details className="mt-7 border-t border-slate-200 pt-5">
+              <summary className="cursor-pointer font-semibold text-slate-900">Write a message manually</summary>
+              <MessageDraftForm caseId={collectionCase.id} />
+            </details>
+          )}
         </section>
 
         <div className="mt-6 grid gap-6 lg:grid-cols-3">

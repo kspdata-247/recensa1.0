@@ -115,3 +115,22 @@ export async function approveMessageDraft(formData: FormData) {
   revalidatePath(`/dashboard/follow-ups/${caseId}`);
   redirect(`/dashboard/follow-ups/${caseId}`);
 }
+
+
+export async function deleteMessageDraft(formData: FormData) {
+  const caseId = formData.get("case_id");
+  const draftId = formData.get("draft_id");
+  if (typeof caseId !== "string" || !UUID_PATTERN.test(caseId) ||
+      typeof draftId !== "string" || !UUID_PATTERN.test(draftId)) {
+    throw new Error("Invalid message draft or collection case.");
+  }
+  const { supabase, organizationId } = await getAuthorizedContext();
+  const { error } = await supabase.rpc("delete_collection_message_draft", {
+    target_organization_id: organizationId,
+    target_case_id: caseId,
+    target_draft_id: draftId,
+  });
+  if (error) throw new Error(error.message);
+  revalidatePath(`/dashboard/follow-ups/${caseId}`);
+  redirect(`/dashboard/follow-ups/${caseId}`);
+}
