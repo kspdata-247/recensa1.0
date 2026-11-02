@@ -116,6 +116,24 @@ export async function approveMessageDraft(formData: FormData) {
     throw new Error("Approval did not return the expected draft ID.");
   }
 
+  const { data: verifiedDraft, error: verifyError } = await supabase
+    .from("collection_message_drafts")
+    .select("id,status,approved_at")
+    .eq("organization_id", organizationId)
+    .eq("case_id", caseId)
+    .eq("id", draftId)
+    .single();
+
+  if (verifyError) {
+    throw new Error(`Approval verification failed: ${verifyError.message}`);
+  }
+
+  if (verifiedDraft?.status !== "approved") {
+    throw new Error(
+      `Approval did not persist. Current status: ${verifiedDraft?.status ?? "missing"}`
+    );
+  }
+
   revalidatePath(`/dashboard/follow-ups/${caseId}`);
   redirect(`/dashboard/follow-ups/${caseId}?approval=success`);
 }
