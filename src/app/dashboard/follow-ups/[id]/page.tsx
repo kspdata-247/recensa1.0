@@ -1,3 +1,4 @@
+import { ApproveDraftButton } from "./approve-draft-button";
 import { DeleteDraftButton } from "./delete-draft-button";
 import { SendEmailButton } from "./send-email-button";
 import GenerateReminderForm from "./generate-reminder-form";
@@ -654,7 +655,7 @@ async function CaseDetailContent({ id }: { id: string }) {
                           <form action={approveMessageDraft}>
                             <input type="hidden" name="case_id" value={collectionCase.id} />
                             <input type="hidden" name="draft_id" value={draft.id} />
-                            <button type="submit" className="rounded-xl border border-teal-700 px-4 py-2.5 text-sm font-semibold text-teal-700 hover:bg-teal-50">Approve draft</button>
+                            <ApproveDraftButton />
                           </form>
                           <DeleteDraftButton caseId={collectionCase.id} draftId={draft.id} />
                         </>}
@@ -744,7 +745,7 @@ async function CaseDetailContent({ id }: { id: string }) {
                       <form action={approveMessageDraft}>
                         <input type="hidden" name="case_id" value={collectionCase.id} />
                         <input type="hidden" name="draft_id" value={draft.id} />
-                        <button type="submit" className="rounded-xl border border-teal-700 px-4 py-2.5 text-sm font-semibold text-teal-700 hover:bg-teal-50">Approve draft</button>
+                        <ApproveDraftButton />
                       </form>
                       <DeleteDraftButton caseId={collectionCase.id} draftId={draft.id} />
                     </>}
