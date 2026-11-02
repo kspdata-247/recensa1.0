@@ -102,7 +102,7 @@ export async function approveMessageDraft(formData: FormData) {
 
   const { supabase, organizationId } = await getAuthorizedContext();
 
-  const { error } = await supabase.rpc("approve_collection_message_draft", {
+  const { data, error } = await supabase.rpc("approve_collection_message_draft", {
     target_organization_id: organizationId,
     target_case_id: caseId,
     target_draft_id: draftId,
@@ -112,8 +112,12 @@ export async function approveMessageDraft(formData: FormData) {
     throw new Error(error.message);
   }
 
+  if (!data || data !== draftId) {
+    throw new Error("Approval did not return the expected draft ID.");
+  }
+
   revalidatePath(`/dashboard/follow-ups/${caseId}`);
-  redirect(`/dashboard/follow-ups/${caseId}`);
+  redirect(`/dashboard/follow-ups/${caseId}?approval=success`);
 }
 
 
