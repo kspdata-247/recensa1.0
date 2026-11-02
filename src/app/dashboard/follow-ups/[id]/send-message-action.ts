@@ -76,6 +76,9 @@ export async function sendApprovedMessage(formData: FormData) {
 
   const admin = mailAdmin();
 
+  let gmailAttempted = false;
+  let acceptedGmailMessageId: string | null = null;
+
   try {
     const { data: draft, error: draftError } = await admin
       .from("collection_message_drafts")
@@ -160,6 +163,8 @@ export async function sendApprovedMessage(formData: FormData) {
       throw new Error("MESSAGE_PREPARATION_FAILED");
     }
 
+    gmailAttempted = true;
+
     const gmailId = await sendGoogleMessage({
       accessToken,
       from: delivery.sender_email,
@@ -167,6 +172,8 @@ export async function sendApprovedMessage(formData: FormData) {
       subject: draft.subject,
       body: draft.body,
     });
+
+    acceptedGmailMessageId = gmailId;
 
     const { error: completionError } = await admin.rpc(
       "complete_collection_message_delivery",
@@ -184,15 +191,16 @@ export async function sendApprovedMessage(formData: FormData) {
     }
   } catch (error) {
     const uncertain =
-      error instanceof Error &&
-      error.message === "GMAIL_OUTCOME_UNKNOWN";
+      gmailAttempted ||
+      (error instanceof Error &&
+        error.message === "GMAIL_OUTCOME_UNKNOWN");
 
     const { error: completionError } = await admin.rpc(
       "complete_collection_message_delivery",
       {
         target_delivery_id: deliveryId,
         target_status: uncertain ? "unknown" : "failed",
-        target_gmail_message_id: null,
+        target_gmail_message_id: acceptedGmailMessageId,
         target_error_code: uncertain
           ? "outcome_unknown"
           : "preparation_failed",

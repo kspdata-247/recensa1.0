@@ -1,4 +1,5 @@
 import { DeleteDraftButton } from "./delete-draft-button";
+import { SendEmailButton } from "./send-email-button";
 import GenerateReminderForm from "./generate-reminder-form";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -66,6 +67,15 @@ type PaymentCommitment = {
   status: string;
   notes: string | null;
   created_at: string;
+};
+
+type DeliveryRecord = {
+  id: string;
+  draft_id: string;
+  status: string;
+  sender_email: string;
+  recipient_email: string;
+  requested_at: string;
 };
 
 type MessageDraftRecord = {
@@ -182,6 +192,35 @@ async function CaseDetailContent({ id }: { id: string }) {
   }
 
   const messageDrafts = (messageDraftData ?? []) as MessageDraftRecord[];
+
+  const [deliveryResult, mailboxResult] = await Promise.all([
+    supabase
+      .from("collection_message_deliveries")
+      .select("id,draft_id,status,sender_email,recipient_email,requested_at")
+      .eq("organization_id", organizationId)
+      .eq("case_id", collectionCase.id)
+      .order("requested_at", { ascending: false }),
+    supabase
+      .from("company_email_connections")
+      .select("id,email_address")
+      .eq("organization_id", organizationId)
+      .eq("provider", "google")
+      .eq("status", "connected")
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  if (deliveryResult.error || mailboxResult.error) {
+    throw new Error("Unable to load email delivery information.");
+  }
+
+  const deliveryByDraft = new Map(
+    ((deliveryResult.data ?? []) as DeliveryRecord[]).map(
+      (delivery) => [delivery.draft_id, delivery]
+    )
+  );
+
+  const connectedMailbox = mailboxResult.data;
 
 
   const { data: invoiceData, error: invoiceError } = await supabase
@@ -545,13 +584,67 @@ async function CaseDetailContent({ id }: { id: string }) {
                         <p className="mt-1 text-xs text-slate-500">Created {new Date(draft.created_at).toLocaleString("en-US")}</p>
                       </div>
                       <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">
-                        {draft.status === "approved" ? "Approved · Not sent" : "Draft · Not sent"}
+                        {deliveryByDraft.has(draft.id)
+  ? ({
+      sent: "Accepted by Gmail",
+      failed: "Not sent",
+      unknown: "Outcome unknown",
+      sending: "Sending / status pending",
+    }[deliveryByDraft.get(draft.id)!.status] ?? "Delivery recorded")
+  : draft.status === "approved"
+    ? "Approved · Not sent"
+    : "Draft · Not sent"}
                       </span>
                     </div>
                     <div className="mt-4 whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{draft.body}</div>
+                  {deliveryByDraft.has(draft.id) && (() => {
+                    const delivery = deliveryByDraft.get(draft.id)!;
+                    return (
+                      <div className="mt-4 rounded-xl border border-slate-200 p-4 text-sm">
+                        <p className="font-semibold text-slate-900">
+                          {delivery.status === "sent"
+                            ? "Accepted by Gmail"
+                            : delivery.status === "failed"
+                              ? "Email not sent"
+                              : delivery.status === "unknown"
+                                ? "Delivery outcome unknown"
+                                : "Sending status pending"}
+                        </p>
+                        <p className="mt-2 break-all text-slate-600">
+                          {delivery.sender_email} → {delivery.recipient_email}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Attempted {new Date(delivery.requested_at).toLocaleString("en-US")}
+                        </p>
+                        {delivery.status !== "sent" && (
+                          <p className="mt-2 text-xs text-slate-600">
+                            This draft cannot be sent again. Check the connected
+                            mailbox before preparing another reminder.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+                  {canManage &&
+                   draft.status === "approved" &&
+                   !deliveryByDraft.has(draft.id) &&
+                   connectedMailbox &&
+                   customer.email &&
+                   !hasActiveDispute &&
+                   !hasPendingCommitment &&
+                   !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+                   invoice.status === "open" &&
+                   Number(invoice.outstanding_amount) > 0 && (
+                    <SendEmailButton
+                      caseId={collectionCase.id}
+                      draftId={draft.id}
+                      sender={connectedMailbox.email_address}
+                      recipient={customer.email}
+                    />
+                  )}
                     {canManage && !hasActiveDispute && !hasPendingCommitment &&
                      !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
-                     invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && (
+                     invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && !deliveryByDraft.has(draft.id) && (
                       <div className="mt-4 flex flex-wrap items-start gap-3 border-t border-slate-200 pt-4">
                         <details className="w-full">
                           <summary className="cursor-pointer text-sm font-semibold text-teal-700">Edit message</summary>
@@ -582,12 +675,66 @@ async function CaseDetailContent({ id }: { id: string }) {
                     <p className="font-medium text-slate-900">{draft.subject}</p>
                     <p className="mt-1 text-xs text-slate-500">Created {new Date(draft.created_at).toLocaleString("en-US")}</p>
                   </div>
-                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{draft.status === "approved" ? "Approved · Not sent" : "Draft · Not sent"}</span>
+                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{deliveryByDraft.has(draft.id)
+  ? ({
+      sent: "Accepted by Gmail",
+      failed: "Not sent",
+      unknown: "Outcome unknown",
+      sending: "Sending / status pending",
+    }[deliveryByDraft.get(draft.id)!.status] ?? "Delivery recorded")
+  : draft.status === "approved"
+    ? "Approved · Not sent"
+    : "Draft · Not sent"}</span>
                 </div>
                 <div className="mt-4 whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{draft.body}</div>
+                  {deliveryByDraft.has(draft.id) && (() => {
+                    const delivery = deliveryByDraft.get(draft.id)!;
+                    return (
+                      <div className="mt-4 rounded-xl border border-slate-200 p-4 text-sm">
+                        <p className="font-semibold text-slate-900">
+                          {delivery.status === "sent"
+                            ? "Accepted by Gmail"
+                            : delivery.status === "failed"
+                              ? "Email not sent"
+                              : delivery.status === "unknown"
+                                ? "Delivery outcome unknown"
+                                : "Sending status pending"}
+                        </p>
+                        <p className="mt-2 break-all text-slate-600">
+                          {delivery.sender_email} → {delivery.recipient_email}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Attempted {new Date(delivery.requested_at).toLocaleString("en-US")}
+                        </p>
+                        {delivery.status !== "sent" && (
+                          <p className="mt-2 text-xs text-slate-600">
+                            This draft cannot be sent again. Check the connected
+                            mailbox before preparing another reminder.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+                  {canManage &&
+                   draft.status === "approved" &&
+                   !deliveryByDraft.has(draft.id) &&
+                   connectedMailbox &&
+                   customer.email &&
+                   !hasActiveDispute &&
+                   !hasPendingCommitment &&
+                   !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+                   invoice.status === "open" &&
+                   Number(invoice.outstanding_amount) > 0 && (
+                    <SendEmailButton
+                      caseId={collectionCase.id}
+                      draftId={draft.id}
+                      sender={connectedMailbox.email_address}
+                      recipient={customer.email}
+                    />
+                  )}
                 {canManage && !hasActiveDispute && !hasPendingCommitment &&
                  !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
-                 invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && (
+                 invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && !deliveryByDraft.has(draft.id) && (
                   <div className="mt-4 flex flex-wrap items-start gap-3 border-t border-slate-200 pt-4">
                     <details className="w-full">
                       <summary className="cursor-pointer text-sm font-semibold text-teal-700">Edit message</summary>
