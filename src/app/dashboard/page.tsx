@@ -157,7 +157,8 @@ async function DashboardPageContent() {
       .from("payment_commitments")
       .select("id, case_id, promised_date, status")
       .eq("organization_id", membership.organization_id)
-      .eq("status", "pending")
+      .in("status", ["pending", "missed"])
+      .lte("promised_date", new Date().toISOString().slice(0, 10))
       .limit(1000),
     supabase
       .from("invoice_disputes")
@@ -182,6 +183,65 @@ async function DashboardPageContent() {
   const now = new Date();
   const todayDate = now.toISOString().slice(0, 10);
 
+  const invoiceById = new Map(invoices.map((item) => [item.id, item]));
+  const caseById = new Map(collectionCases.map((item) => [item.id, item]));
+
+  type PriorityItem = {
+    key: string;
+    caseId: string;
+    label: string;
+    detail: string;
+    priority: number;
+  };
+
+  const priorityByCase = new Map<string, PriorityItem>();
+
+  const addPriority = (item: PriorityItem) => {
+    const collectionCase = caseById.get(item.caseId);
+
+    if (!collectionCase || collectionCase.status === "resolved") {
+      return;
+    }
+
+    const invoice = invoiceById.get(collectionCase.invoice_id);
+
+    if (!invoice) {
+      return;
+    }
+
+    const existing = priorityByCase.get(item.caseId);
+
+    if (!existing || item.priority < existing.priority) {
+      priorityByCase.set(item.caseId, item);
+    }
+  };
+
+  for (const dispute of disputes) {
+    addPriority({
+      key: `dispute-${dispute.id}`,
+      caseId: dispute.case_id,
+      label: "Active invoice dispute",
+      detail: "Review dispute before further collection contact",
+      priority: 0,
+    });
+  }
+
+  for (const commitment of commitments) {
+    const missed =
+      commitment.status === "missed" ||
+      commitment.promised_date < todayDate;
+
+    addPriority({
+      key: `commitment-${commitment.id}`,
+      caseId: commitment.case_id,
+      label: missed
+        ? "Missed payment commitment"
+        : "Payment commitment due today",
+      detail: `Promised for ${dateLabel(commitment.promised_date)}`,
+      priority: missed ? 1 : 2,
+    });
+  }
+
   const blockedCaseIds = new Set([
     ...disputes.map((item) => item.case_id),
     ...commitments.map((item) => item.case_id),
@@ -205,31 +265,24 @@ async function DashboardPageContent() {
         new Date(b.next_follow_up_at!).getTime()
     );
 
-  const missedCommitments = commitments
-    .filter((item) => item.promised_date < todayDate)
-    .sort((a, b) => a.promised_date.localeCompare(b.promised_date));
-
-  const invoiceById = new Map(invoices.map((item) => [item.id, item]));
-  const caseById = new Map(collectionCases.map((item) => [item.id, item]));
-
-  const priorityItems = [
-    ...missedCommitments.map((item) => ({
-      key: `commitment-${item.id}`,
-      caseId: item.case_id,
-      label: "Missed payment commitment",
-      detail: `Promised for ${dateLabel(item.promised_date)}`,
-      priority: 0,
-    })),
-    ...dueFollowUps.map((item) => ({
+  for (const item of dueFollowUps) {
+    addPriority({
       key: `follow-up-${item.id}`,
       caseId: item.id,
       label: "Follow-up due",
       detail: item.next_follow_up_at
         ? `Scheduled ${new Date(item.next_follow_up_at).toLocaleDateString("en-US")}`
         : "Scheduled follow-up",
-      priority: 1,
-    })),
-  ]
+      priority: 3,
+    });
+  }
+
+  const missedCommitments = commitments.filter(
+    (item) =>
+      item.status === "missed" || item.promised_date < todayDate
+  );
+
+  const priorityItems = [...priorityByCase.values()]
     .sort((a, b) => a.priority - b.priority)
     .slice(0, 8);
 
