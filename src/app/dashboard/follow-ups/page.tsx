@@ -176,10 +176,10 @@ async function FollowUpsContent() {
   const [commitmentsResult, disputesResult] = await Promise.all([
     supabase
       .from("payment_commitments")
-      .select("id,case_id,promised_date,amount,currency")
+      .select("id,case_id,promised_date,amount,currency,status")
       .eq("organization_id", organizationId)
-      .eq("status", "pending")
-      .lt("promised_date", today)
+      .in("status", ["pending", "missed"])
+      .lte("promised_date", today)
       .order("promised_date", { ascending: true })
       .limit(1000),
     supabase
@@ -255,12 +255,16 @@ async function FollowUpsContent() {
     addException({
       id: `commitment-${item.id}`,
       caseId: item.case_id,
-      title: "Missed payment commitment",
+      title:
+        item.status === "missed" || item.promised_date < today
+          ? "Missed payment commitment"
+          : "Payment commitment due today",
       detail: `Promised ${formatDate(item.promised_date)} · ${formatMoney(
         Number(item.amount),
         item.currency
       )}`,
-      priority: 2,
+      priority:
+        item.status === "missed" || item.promised_date < today ? 2 : 3,
     });
   }
 
