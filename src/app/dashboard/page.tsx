@@ -14,6 +14,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { loadAllRows } from "@/lib/supabase/load-all-rows";
 import { loadOutstandingInvoices } from "@/lib/supabase/paginated-invoices";
 import { LogoutButton } from "@/components/logout-button";
 
@@ -129,38 +130,46 @@ async function DashboardPageContent() {
     membership.organization_id
   )) as Invoice[];
 
-  const [casesResult, commitmentsResult, disputesResult] = await Promise.all([
-    supabase
-      .from("collection_cases")
-      .select("id, invoice_id, status, next_follow_up_at")
-      .eq("organization_id", membership.organization_id)
-      .limit(1000),
-    supabase
-      .from("payment_commitments")
-      .select("id, case_id, promised_date, status")
-      .eq("organization_id", membership.organization_id)
-      .in("status", ["pending", "missed"])
-      .lte("promised_date", new Date().toISOString().slice(0, 10))
-      .limit(1000),
-    supabase
-      .from("invoice_disputes")
-      .select("id, case_id, status")
-      .eq("organization_id", membership.organization_id)
-      .in("status", ["open", "under_review"])
-      .limit(1000),
+  const todayForQueries = new Date().toISOString().slice(0, 10);
+
+  const [collectionCases, commitments, disputes] = await Promise.all([
+    loadAllRows(async (from, to) => {
+      const { data, error } = await supabase
+        .from("collection_cases")
+        .select("id, invoice_id, status, next_follow_up_at")
+        .eq("organization_id", membership.organization_id)
+        .order("id", { ascending: true })
+        .range(from, to);
+
+      return { data, error };
+    }),
+
+    loadAllRows(async (from, to) => {
+      const { data, error } = await supabase
+        .from("payment_commitments")
+        .select("id, case_id, promised_date, status")
+        .eq("organization_id", membership.organization_id)
+        .in("status", ["pending", "missed"])
+        .lte("promised_date", todayForQueries)
+        .order("promised_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to);
+
+      return { data, error };
+    }),
+
+    loadAllRows(async (from, to) => {
+      const { data, error } = await supabase
+        .from("invoice_disputes")
+        .select("id, case_id, status")
+        .eq("organization_id", membership.organization_id)
+        .in("status", ["open", "under_review"])
+        .order("id", { ascending: true })
+        .range(from, to);
+
+      return { data, error };
+    }),
   ]);
-
-  if (
-    casesResult.error ||
-    commitmentsResult.error ||
-    disputesResult.error
-  ) {
-    throw new Error("Unable to load collection priorities.");
-  }
-
-  const collectionCases = casesResult.data ?? [];
-  const commitments = commitmentsResult.data ?? [];
-  const disputes = disputesResult.data ?? [];
 
   const now = new Date();
   const todayDate = now.toISOString().slice(0, 10);
