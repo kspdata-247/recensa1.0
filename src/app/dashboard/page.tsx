@@ -14,6 +14,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { loadOutstandingInvoices } from "@/lib/supabase/paginated-invoices";
 import { LogoutButton } from "@/components/logout-button";
 
 type Customer = {
@@ -123,30 +124,11 @@ async function DashboardPageContent() {
     throw new Error("Company information is unavailable.");
   }
 
-  const { data, error: invoicesError } = await supabase
-    .from("invoices")
-    .select(`
-      id,
-      invoice_number,
-      currency,
-      total_amount,
-      outstanding_amount,
-      due_date,
-      status,
-      customer_id,
-      customers(name, email)
-    `)
-    .eq("organization_id", membership.organization_id)
-    .neq("status", "void")
-    .gt("outstanding_amount", 0)
-    .order("due_date", { ascending: true })
-    .limit(1000);
+  const invoices = (await loadOutstandingInvoices(
+    supabase,
+    membership.organization_id
+  )) as Invoice[];
 
-  if (invoicesError) {
-    throw new Error("Unable to load receivables.");
-  }
-
-  const invoices = (data ?? []) as Invoice[];
   const [casesResult, commitmentsResult, disputesResult] = await Promise.all([
     supabase
       .from("collection_cases")
