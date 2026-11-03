@@ -11,6 +11,14 @@ import {
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
 
+const sampleCsv = [
+  "customer_name,customer_email,invoice_number,currency,total_amount,outstanding_amount,issue_date,due_date",
+  "Example Customer,accounts@example.com,INV-1001,USD,1250.00,1250.00,2026-10-01,2026-10-15",
+].join("\\n");
+
+const sampleCsvUrl =
+  "data:text/csv;charset=utf-8," + encodeURIComponent(sampleCsv);
+
 export function InvoiceImport() {
   const router = useRouter();
   const [csvText, setCsvText] = useState("");
@@ -134,6 +142,60 @@ export function InvoiceImport() {
           No follow-up messages will be sent.
         </p>
 
+        <section className="mt-8 grid gap-4 md:grid-cols-3">
+          {[
+            {
+              number: "01",
+              title: "Prepare your invoices",
+              detail: "Use our CSV template or export outstanding invoices from your accounting system.",
+            },
+            {
+              number: "02",
+              title: "Review before importing",
+              detail: "We check the file and show any problems before saving invoices.",
+            },
+            {
+              number: "03",
+              title: "Start recovering payments",
+              detail: "Open the Follow-up Desk to organize overdue invoices and customer contact.",
+            },
+          ].map((step) => (
+            <div
+              key={step.number}
+              className="rounded-2xl border border-slate-200 bg-white p-5"
+            >
+              <p className="text-sm font-semibold text-teal-700">
+                Step {step.number}
+              </p>
+              <h2 className="mt-3 font-semibold text-slate-900">
+                {step.title}
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-slate-500">
+                {step.detail}
+              </p>
+            </div>
+          ))}
+        </section>
+
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-teal-100 bg-teal-50 p-5">
+          <div>
+            <p className="font-semibold text-slate-900">
+              First time importing?
+            </p>
+            <p className="mt-1 text-sm text-slate-600">
+              Download a ready-made example with the correct column names.
+              Replace the example invoice with your own records.
+            </p>
+          </div>
+          <a
+            href={sampleCsvUrl}
+            download="recensa-invoice-template.csv"
+            className="rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-teal-800 shadow-sm hover:bg-teal-100"
+          >
+            Download sample CSV
+          </a>
+        </div>
+
         <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
           <label className="flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 px-6 py-12 text-center hover:border-teal-400">
             <Upload size={30} className="text-teal-600" />
@@ -184,9 +246,24 @@ export function InvoiceImport() {
             <h2 className="font-semibold text-teal-800">
               Successfully imported {importedCount} invoices
             </h2>
-            <Link href="/dashboard" className="mt-3 inline-block text-sm font-medium text-teal-700 underline">
-              View updated dashboard
-            </Link>
+            <p className="mt-2 text-sm text-slate-600">
+              Your invoices are ready. Open the Follow-up Desk to review
+              overdue balances and start your first collection case.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <Link
+                href="/dashboard/follow-ups"
+                className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
+              >
+                Open Follow-up Desk
+              </Link>
+              <Link
+                href="/dashboard"
+                className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                View dashboard
+              </Link>
+            </div>
           </div>
         )}
 
