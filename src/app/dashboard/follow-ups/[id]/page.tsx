@@ -47,6 +47,7 @@ type InvoiceRecord = {
 type CustomerRecord = {
   id: string;
   name: string;
+  contact_name: string | null;
   email: string | null;
   phone: string | null;
 };
@@ -247,7 +248,7 @@ async function CaseDetailContent({ id }: { id: string }) {
   ] = await Promise.all([
     supabase
       .from("customers")
-      .select("id,name,email,phone")
+      .select("id,name,contact_name,email,phone")
       .eq("id", invoice.customer_id)
       .eq("organization_id", organizationId)
       .single(),
@@ -346,6 +347,11 @@ async function CaseDetailContent({ id }: { id: string }) {
               {customer.name}
             </Link>
 
+            {customer.contact_name && (
+              <p className="mt-2 text-sm font-medium text-slate-700">
+                Contact: {customer.contact_name}
+              </p>
+            )}
             <p className="mt-2 text-sm text-slate-500">
               {customer.email ?? "No email provided"}
             </p>

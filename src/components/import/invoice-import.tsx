@@ -231,11 +231,11 @@ export function InvoiceImport() {
           <div className="mt-6 rounded-xl bg-slate-50 p-5">
             <h2 className="font-medium text-slate-900">Required CSV columns</h2>
             <p className="mt-2 break-words font-mono text-xs leading-6 text-slate-600">
-              customer_name, customer_email, invoice_number, currency,
+              customer_name, contact_name, customer_email, invoice_number, currency,
               total_amount, outstanding_amount, issue_date, due_date
             </p>
             <p className="mt-2 text-xs text-slate-500">
-              Customer email, currency, and issue date are optional.
+              Contact name, customer email, currency, and issue date are optional.
               Dates must use YYYY-MM-DD. Amounts must use plain decimals.
             </p>
           </div>
@@ -312,6 +312,7 @@ export function InvoiceImport() {
                   <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                     <tr>
                       <th className="px-5 py-4">Customer</th>
+                      <th className="px-5 py-4">Contact</th>
                       <th className="px-5 py-4">Invoice</th>
                       <th className="px-5 py-4">Due date</th>
                       <th className="px-5 py-4 text-right">Outstanding</th>
@@ -321,6 +322,7 @@ export function InvoiceImport() {
                     {result.invoices.slice(0, 100).map((invoice) => (
                       <tr key={invoice.rowNumber}>
                         <td className="px-5 py-4">{invoice.customer_name}</td>
+                        <td className="px-5 py-4">{invoice.contact_name ?? "—"}</td>
                         <td className="px-5 py-4">{invoice.invoice_number}</td>
                         <td className="px-5 py-4">{invoice.due_date}</td>
                         <td className="px-5 py-4 text-right font-medium">

@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Mail, Phone } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { updateCustomerContact } from "./contact-actions";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -58,7 +59,7 @@ async function CustomerContent({ id }: { id: string }) {
 
   const { data: membership, error: membershipError } = await supabase
     .from("organization_members")
-    .select("organization_id")
+    .select("organization_id,role")
     .eq("user_id", user.id)
     .limit(1)
     .maybeSingle();
@@ -67,10 +68,11 @@ async function CustomerContent({ id }: { id: string }) {
   if (!membership) redirect("/onboarding");
 
   const organizationId = membership.organization_id;
+  const canManage = ["owner", "admin"].includes(membership.role);
 
   const { data: customer, error: customerError } = await supabase
     .from("customers")
-    .select("id,name,email,phone,created_at")
+    .select("id,name,contact_name,email,phone,created_at")
     .eq("id", id)
     .eq("organization_id", organizationId)
     .maybeSingle();
@@ -151,6 +153,12 @@ async function CustomerContent({ id }: { id: string }) {
           {customer.name}
         </h1>
 
+        {customer.contact_name && (
+          <p className="mt-3 text-sm text-slate-600">
+            Primary contact: <span className="font-medium text-slate-900">{customer.contact_name}</span>
+          </p>
+        )}
+
         <div className="mt-5 flex flex-wrap gap-5 text-sm text-slate-600">
           {customer.email && (
             <span className="inline-flex items-center gap-2">
@@ -166,6 +174,44 @@ async function CustomerContent({ id }: { id: string }) {
             </span>
           )}
         </div>
+
+
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
+          <h2 className="font-semibold text-slate-900">
+            Primary contact
+          </h2>
+          <p className="mt-2 text-sm text-slate-500">
+            Add the person responsible for invoices at this company.
+            Payment reminders can address them personally.
+          </p>
+
+          {canManage ? (
+            <form action={updateCustomerContact} className="mt-5 flex flex-wrap items-end gap-3">
+              <input type="hidden" name="customer_id" value={customer.id} />
+              <label className="flex min-w-64 flex-1 flex-col gap-2 text-sm font-medium text-slate-700">
+                Contact name (optional)
+                <input
+                  name="contact_name"
+                  type="text"
+                  maxLength={200}
+                  defaultValue={customer.contact_name ?? ""}
+                  placeholder="e.g. Sarah Johnson"
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-3 text-slate-900"
+                />
+              </label>
+              <button
+                type="submit"
+                className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-800"
+              >
+                Save contact
+              </button>
+            </form>
+          ) : (
+            <p className="mt-4 text-sm text-slate-700">
+              {customer.contact_name ?? "No primary contact saved."}
+            </p>
+          )}
+        </section>
 
         <div className="mt-8 grid gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white p-5">

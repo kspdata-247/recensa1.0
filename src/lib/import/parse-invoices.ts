@@ -3,6 +3,7 @@ import Papa from "papaparse";
 export type ParsedInvoice = {
   rowNumber: number;
   customer_name: string;
+  contact_name: string | null;
   customer_email: string | null;
   invoice_number: string;
   currency: string;
@@ -92,6 +93,7 @@ export function parseInvoiceCsv(csv: string): ImportResult {
     const rowErrors: string[] = [];
 
     const customer_name = (record.customer_name ?? "").trim();
+    const contact_name = (record.contact_name ?? "").trim();
     const customer_email = (record.customer_email ?? "").trim();
     const invoice_number = (record.invoice_number ?? "").trim();
     const currency = (record.currency ?? "").trim().toUpperCase() || "USD";
@@ -102,6 +104,10 @@ export function parseInvoiceCsv(csv: string): ImportResult {
 
     if (!customer_name || customer_name.length > 200) {
       rowErrors.push("Customer name must contain 1–200 characters");
+    }
+
+    if (contact_name.length > 200) {
+      rowErrors.push("Contact name must be 200 characters or fewer");
     }
 
     if (!invoice_number) {
@@ -172,6 +178,7 @@ export function parseInvoiceCsv(csv: string): ImportResult {
     invoices.push({
       rowNumber: row,
       customer_name,
+      contact_name: contact_name || null,
       customer_email: customer_email || null,
       invoice_number,
       currency,

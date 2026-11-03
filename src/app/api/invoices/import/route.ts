@@ -101,6 +101,7 @@ export async function POST(request: Request) {
 
     const rows = parsed.invoices.map((invoice) => ({
       customer_name: invoice.customer_name,
+      contact_name: invoice.contact_name,
       customer_email: invoice.customer_email,
       invoice_number: invoice.invoice_number,
       currency: invoice.currency,
