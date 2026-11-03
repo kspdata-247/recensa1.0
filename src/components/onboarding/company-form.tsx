@@ -30,7 +30,7 @@ export function CompanyForm() {
         return;
       }
 
-      router.replace("/dashboard");
+      router.replace("/dashboard/import");
       router.refresh();
     } catch {
       setErrorMessage("Unable to create your company. Please try again.");

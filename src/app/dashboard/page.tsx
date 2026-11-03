@@ -496,6 +496,12 @@ async function DashboardPageContent() {
               <p className="mt-2 text-sm text-slate-500">
                 Your balances will appear here after you import invoices.
               </p>
+              <Link
+                href="/dashboard/import"
+                className="mt-5 inline-flex rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
+              >
+                Import your first invoices
+              </Link>
             </div>
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
