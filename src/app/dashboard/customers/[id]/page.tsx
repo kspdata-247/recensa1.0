@@ -203,7 +203,9 @@ async function CustomerContent({ id }: { id: string }) {
                 type="submit"
                 className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-800"
               >
-                Save contact
+                {customer.contact_name?.trim()
+                  ? "Edit contact"
+                  : "Save contact"}
               </button>
             </form>
           ) : (
