@@ -186,8 +186,24 @@ export async function sendApprovedMessage(formData: FormData) {
     );
 
     if (completionError) {
-      console.error("Gmail sent, but delivery recording failed.");
-      throw new Error("GMAIL_OUTCOME_UNKNOWN");
+      // Gmail has returned a message ID. Never attempt to send again.
+      // Retry recording the accepted delivery once.
+      console.error("Gmail accepted message; first recording attempt failed.");
+
+      const { error: retryError } = await admin.rpc(
+        "complete_collection_message_delivery",
+        {
+          target_delivery_id: deliveryId,
+          target_status: "sent",
+          target_gmail_message_id: gmailId,
+          target_error_code: null,
+        },
+      );
+
+      if (retryError) {
+        console.error("Gmail acceptance could not be recorded.");
+        throw new Error("GMAIL_OUTCOME_UNKNOWN");
+      }
     }
   } catch (error) {
     const uncertain =

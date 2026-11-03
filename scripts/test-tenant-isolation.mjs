@@ -86,6 +86,11 @@ for (const [current, other] of [[a, b], [b, a]]) {
     .eq("organization_id", current.organizationId)
     .eq("user_id", current.id);
 
+  assert.ok(
+    updateError,
+    "SECURITY FAILURE: Membership role update unexpectedly succeeded"
+  );
+
   const { data: verifiedMembership, error: verifyError } =
     await current.db
       .from("organization_members")
