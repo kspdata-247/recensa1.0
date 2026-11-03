@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { InvoicePagination } from "@/components/invoice-pagination";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -115,7 +116,11 @@ function followUpSchedule(value: string | null, now: Date) {
   return { label: "Upcoming", date, overdue: false };
 }
 
-async function FollowUpsContent() {
+async function FollowUpsContent({
+  page,
+}: {
+  page: number;
+}) {
   await connection();
 
   const supabase = await createClient();
@@ -386,6 +391,11 @@ async function FollowUpsContent() {
     (a.scheduledAt ?? "").localeCompare(b.scheduledAt ?? "")
   );
 
+  const currentPage = Math.min(
+    Math.max(1, page),
+    Math.max(1, Math.ceil(overdueInvoices.length / 50))
+  );
+
   return (
     <main className="min-h-screen bg-slate-50">
       <div className="mx-auto max-w-7xl px-6 py-10">
@@ -651,7 +661,8 @@ async function FollowUpsContent() {
               No overdue invoices found.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
@@ -667,7 +678,9 @@ async function FollowUpsContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {overdueInvoices.map((invoice) => {
+                  {overdueInvoices
+                    .slice((currentPage - 1) * 50, currentPage * 50)
+                    .map((invoice) => {
                     const customer = Array.isArray(invoice.customers)
                       ? invoice.customers[0]
                       : invoice.customers;
@@ -771,22 +784,41 @@ async function FollowUpsContent() {
                 </tbody>
               </table>
             </div>
+              <InvoicePagination
+                pathname="/dashboard/follow-ups"
+                page={currentPage}
+                totalItems={overdueInvoices.length}
+              />
+            </>
           )}
         </div>
 
         <p className="mt-5 text-xs text-slate-500">
-          This view displays up to 1,000 overdue invoices. Starting a case
-          does not contact the customer or change the invoice balance.
+          Starting a case does not contact the customer or change the invoice balance.
         </p>
       </div>
     </main>
   );
 }
 
-export default function FollowUpsPage() {
+export default async function FollowUpsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const rawPage = Array.isArray(params.page)
+    ? params.page[0]
+    : params.page;
+  const parsedPage = Number(rawPage);
+  const page =
+    rawPage && Number.isSafeInteger(parsedPage) && parsedPage > 0
+      ? parsedPage
+      : 1;
+
   return (
     <Suspense fallback={<div className="p-10">Loading Follow-up Desk...</div>}>
-      <FollowUpsContent />
+      <FollowUpsContent page={page} />
     </Suspense>
   );
 }

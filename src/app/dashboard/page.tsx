@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { InvoicePagination } from "@/components/invoice-pagination";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -87,7 +88,11 @@ function SummaryCard({
   );
 }
 
-async function DashboardPageContent() {
+async function DashboardPageContent({
+  page,
+}: {
+  page: number;
+}) {
   await connection();
 
   const supabase = await createClient();
@@ -355,6 +360,11 @@ async function DashboardPageContent() {
 
     return a.due_date.localeCompare(b.due_date);
   });
+
+  const currentPage = Math.min(
+    Math.max(1, page),
+    Math.max(1, Math.ceil(sortedInvoices.length / 50))
+  );
 
   return (
     <main className="min-h-screen bg-slate-50">
@@ -677,7 +687,8 @@ async function DashboardPageContent() {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
@@ -692,7 +703,9 @@ async function DashboardPageContent() {
                 </thead>
 
                 <tbody className="divide-y divide-slate-100">
-                  {sortedInvoices.map((invoice) => {
+                  {sortedInvoices
+                    .slice((currentPage - 1) * 50, currentPage * 50)
+                    .map((invoice) => {
                     const customer = Array.isArray(invoice.customers)
                       ? invoice.customers[0]
                       : invoice.customers;
@@ -746,18 +759,38 @@ async function DashboardPageContent() {
                 </tbody>
               </table>
             </div>
+              <InvoicePagination
+                pathname="/dashboard"
+                page={currentPage}
+                totalItems={sortedInvoices.length}
+              />
+            </>
           )}
         </section>
 
         <p className="mt-6 text-xs text-slate-400">
-          Showing up to 1,000 outstanding invoices. Accounting integrations are planned.
+          Accounting integrations are planned.
         </p>
       </div>
     </main>
   );
 }
 
-export default function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const rawPage = Array.isArray(params.page)
+    ? params.page[0]
+    : params.page;
+  const parsedPage = Number(rawPage);
+  const page =
+    rawPage && Number.isSafeInteger(parsedPage) && parsedPage > 0
+      ? parsedPage
+      : 1;
+
   return (
     <Suspense
       fallback={
@@ -768,7 +801,7 @@ export default function DashboardPage() {
         </main>
       }
     >
-      <DashboardPageContent />
+      <DashboardPageContent page={page} />
     </Suspense>
   );
 }
