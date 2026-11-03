@@ -9,6 +9,9 @@ import {
   FileText,
   Users,
   Wallet,
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { LogoutButton } from "@/components/logout-button";
@@ -144,6 +147,92 @@ async function DashboardPageContent() {
   }
 
   const invoices = (data ?? []) as Invoice[];
+  const [casesResult, commitmentsResult, disputesResult] = await Promise.all([
+    supabase
+      .from("collection_cases")
+      .select("id, invoice_id, status, next_follow_up_at")
+      .eq("organization_id", membership.organization_id)
+      .limit(1000),
+    supabase
+      .from("payment_commitments")
+      .select("id, case_id, promised_date, status")
+      .eq("organization_id", membership.organization_id)
+      .eq("status", "pending")
+      .limit(1000),
+    supabase
+      .from("invoice_disputes")
+      .select("id, case_id, status")
+      .eq("organization_id", membership.organization_id)
+      .in("status", ["open", "under_review"])
+      .limit(1000),
+  ]);
+
+  if (
+    casesResult.error ||
+    commitmentsResult.error ||
+    disputesResult.error
+  ) {
+    throw new Error("Unable to load collection priorities.");
+  }
+
+  const collectionCases = casesResult.data ?? [];
+  const commitments = commitmentsResult.data ?? [];
+  const disputes = disputesResult.data ?? [];
+
+  const now = new Date();
+  const todayDate = now.toISOString().slice(0, 10);
+
+  const blockedCaseIds = new Set([
+    ...disputes.map((item) => item.case_id),
+    ...commitments.map((item) => item.case_id),
+  ]);
+
+  const activeCases = collectionCases.filter(
+    (item) =>
+      !["resolved", "disputed", "payment_promised"].includes(item.status) &&
+      !blockedCaseIds.has(item.id)
+  );
+
+  const dueFollowUps = activeCases
+    .filter(
+      (item) =>
+        item.next_follow_up_at &&
+        new Date(item.next_follow_up_at).getTime() <= now.getTime()
+    )
+    .sort(
+      (a, b) =>
+        new Date(a.next_follow_up_at!).getTime() -
+        new Date(b.next_follow_up_at!).getTime()
+    );
+
+  const missedCommitments = commitments
+    .filter((item) => item.promised_date < todayDate)
+    .sort((a, b) => a.promised_date.localeCompare(b.promised_date));
+
+  const invoiceById = new Map(invoices.map((item) => [item.id, item]));
+  const caseById = new Map(collectionCases.map((item) => [item.id, item]));
+
+  const priorityItems = [
+    ...missedCommitments.map((item) => ({
+      key: `commitment-${item.id}`,
+      caseId: item.case_id,
+      label: "Missed payment commitment",
+      detail: `Promised for ${dateLabel(item.promised_date)}`,
+      priority: 0,
+    })),
+    ...dueFollowUps.map((item) => ({
+      key: `follow-up-${item.id}`,
+      caseId: item.id,
+      label: "Follow-up due",
+      detail: item.next_follow_up_at
+        ? `Scheduled ${new Date(item.next_follow_up_at).toLocaleDateString("en-US")}`
+        : "Scheduled follow-up",
+      priority: 1,
+    })),
+  ]
+    .sort((a, b) => a.priority - b.priority)
+    .slice(0, 8);
+
 
   // Compare calendar dates, not timestamps, to avoid timezone errors.
   const today = new Date().toISOString().slice(0, 10);
@@ -278,6 +367,112 @@ async function DashboardPageContent() {
             icon={Wallet}
           />
         </div>
+
+
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-teal-700">
+                Collection operations
+              </p>
+              <h2 className="mt-1 text-xl font-semibold text-slate-900">
+                Priority work queue
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Follow-ups and payment commitments requiring attention.
+              </p>
+            </div>
+
+            <Link
+              href="/dashboard/follow-ups"
+              className="inline-flex items-center gap-2 text-sm font-semibold text-teal-700 hover:text-teal-900"
+            >
+              Open Follow-up Desk <ArrowRight size={16} />
+            </Link>
+          </div>
+
+          <div className="mt-6 grid gap-3 sm:grid-cols-3">
+            {[
+              {
+                label: "Follow-ups due",
+                value: dueFollowUps.length,
+                detail: "Scheduled actions due now",
+              },
+              {
+                label: "Missed commitments",
+                value: missedCommitments.length,
+                detail: "Pending promises past due",
+              },
+              {
+                label: "Active disputes",
+                value: disputes.length,
+                detail: "Open or under review",
+              },
+            ].map((metric) => (
+              <div
+                key={metric.label}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-4"
+              >
+                <p className="text-sm text-slate-500">{metric.label}</p>
+                <p className="mt-2 text-2xl font-semibold text-slate-900">
+                  {metric.value}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">{metric.detail}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-6 overflow-hidden rounded-xl border border-slate-200">
+            {priorityItems.length === 0 ? (
+              <div className="flex items-center gap-3 px-5 py-7">
+                <CheckCircle2 className="text-teal-600" size={22} />
+                <div>
+                  <p className="font-medium text-slate-900">
+                    No overdue scheduled actions
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    No missed commitments or due follow-ups in the current records.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {priorityItems.map((item) => {
+                  const collectionCase = caseById.get(item.caseId);
+                  const invoice = collectionCase
+                    ? invoiceById.get(collectionCase.invoice_id)
+                    : undefined;
+
+                  return (
+                    <Link
+                      key={item.key}
+                      href={`/dashboard/follow-ups/${item.caseId}`}
+                      className="flex items-center justify-between gap-4 px-5 py-4 hover:bg-slate-50"
+                    >
+                      <div className="flex items-start gap-3">
+                        <AlertCircle
+                          className="mt-0.5 shrink-0 text-amber-600"
+                          size={19}
+                        />
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">
+                            {item.label}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {invoice
+                              ? `Invoice ${invoice.invoice_number} · ${item.detail}`
+                              : item.detail}
+                          </p>
+                        </div>
+                      </div>
+                      <ArrowRight className="shrink-0 text-slate-400" size={17} />
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
 
         <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
           <div className="mb-6">
