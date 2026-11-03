@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useFormStatus } from "react-dom";
 import { sendApprovedMessage } from "./send-message-action";
 
 type Props = {
@@ -9,6 +10,21 @@ type Props = {
   sender: string;
   recipient: string;
 };
+
+function SubmitEmailButton({ confirmed }: { confirmed: boolean }) {
+  const { pending } = useFormStatus();
+
+  return (
+    <button
+      type="submit"
+      disabled={!confirmed || pending}
+      aria-busy={pending}
+      className="rounded-xl bg-teal-700 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      {pending ? "Sending…" : "Confirm and send email"}
+    </button>
+  );
+}
 
 export function SendEmailButton({
   caseId,
@@ -54,13 +70,7 @@ export function SendEmailButton({
           <input type="hidden" name="case_id" value={caseId} />
           <input type="hidden" name="draft_id" value={draftId} />
 
-          <button
-            type="submit"
-            disabled={!confirmed}
-            className="rounded-xl bg-teal-700 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Confirm and send email
-          </button>
+          <SubmitEmailButton confirmed={confirmed} />
         </form>
 
         <p className="text-xs text-slate-500">

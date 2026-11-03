@@ -582,9 +582,6 @@ async function CaseDetailContent({ id }: { id: string }) {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="font-medium text-slate-900">{draft.subject}</p>
-                        <p className="text-xs text-slate-500">
-                          Draft ID: {draft.id} | Database status: {draft.status}
-                        </p>
                         <p className="mt-1 text-xs text-slate-500">Created {new Date(draft.created_at).toLocaleString("en-US")}</p>
                       </div>
                       <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">
@@ -677,9 +674,6 @@ async function CaseDetailContent({ id }: { id: string }) {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="font-medium text-slate-900">{draft.subject}</p>
-                        <p className="text-xs text-slate-500">
-                          Draft ID: {draft.id} | Database status: {draft.status}
-                        </p>
                     <p className="mt-1 text-xs text-slate-500">Created {new Date(draft.created_at).toLocaleString("en-US")}</p>
                   </div>
                   <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{deliveryByDraft.has(draft.id)
