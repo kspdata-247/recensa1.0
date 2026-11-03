@@ -173,6 +173,27 @@ async function FollowUpsContent() {
     throw new Error("Unable to load collection cases.");
   }
 
+  const [commitmentsResult, disputesResult] = await Promise.all([
+    supabase
+      .from("payment_commitments")
+      .select("id,case_id,promised_date,amount,currency")
+      .eq("organization_id", organizationId)
+      .eq("status", "pending")
+      .lt("promised_date", today)
+      .order("promised_date", { ascending: true })
+      .limit(1000),
+    supabase
+      .from("invoice_disputes")
+      .select("id,case_id,status,reason")
+      .eq("organization_id", organizationId)
+      .in("status", ["open", "under_review"])
+      .limit(1000),
+  ]);
+
+  if (commitmentsResult.error || disputesResult.error) {
+    throw new Error("Unable to load collection exceptions.");
+  }
+
   const caseByInvoice = new Map(
     ((cases ?? []) as CollectionCase[]).map((item) => [
       item.invoice_id,
@@ -181,6 +202,39 @@ async function FollowUpsContent() {
   );
 
   const overdueInvoices = (invoices ?? []) as Invoice[];
+
+  const caseById = new Map(
+    ((cases ?? []) as CollectionCase[]).map((item) => [item.id, item])
+  );
+
+  const invoiceById = new Map(
+    overdueInvoices.map((invoice) => [invoice.id, invoice])
+  );
+
+  const exceptions = [
+    ...(commitmentsResult.data ?? []).map((item) => ({
+      id: `commitment-${item.id}`,
+      caseId: item.case_id,
+      title: "Missed payment commitment",
+      detail: `Promised ${formatDate(item.promised_date)} · ${formatMoney(
+        Number(item.amount),
+        item.currency
+      )}`,
+    })),
+    ...(disputesResult.data ?? []).map((item) => ({
+      id: `dispute-${item.id}`,
+      caseId: item.case_id,
+      title: "Active invoice dispute",
+      detail: item.reason ?? "Review the dispute details",
+    })),
+  ].filter((item) => {
+    const collectionCase = caseById.get(item.caseId);
+    return (
+      collectionCase &&
+      collectionCase.status !== "resolved" &&
+      invoiceById.has(collectionCase.invoice_id)
+    );
+  });
 
   const withoutCase = overdueInvoices.filter(
     (invoice) => !caseByInvoice.has(invoice.id)
@@ -339,6 +393,66 @@ async function FollowUpsContent() {
             </div>
           ))}
         </div>
+
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-100 px-6 py-5">
+            <h2 className="text-lg font-semibold text-slate-900">
+              Exceptions requiring review
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Missed payment commitments and active disputes.
+              Review these separately from ordinary reminders.
+            </p>
+          </div>
+
+          {exceptions.length === 0 ? (
+            <p className="px-6 py-8 text-sm text-slate-500">
+              No exceptions among the loaded overdue invoices.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {exceptions.map((item) => {
+                const collectionCase = caseById.get(item.caseId);
+                const invoice = collectionCase
+                  ? invoiceById.get(collectionCase.invoice_id)
+                  : undefined;
+
+                if (!invoice) return null;
+
+                const customer = Array.isArray(invoice.customers)
+                  ? invoice.customers[0]
+                  : invoice.customers;
+
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-4 px-6 py-4"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {item.title}
+                      </p>
+                      <p className="mt-1 text-sm text-slate-600">
+                        {customer?.name ?? "Unknown customer"} ·{" "}
+                        {invoice.invoice_number}
+                      </p>
+                      <p className="mt-1 break-words text-xs text-slate-500">
+                        {item.detail}
+                      </p>
+                    </div>
+
+                    <Link
+                      href={`/dashboard/follow-ups/${item.caseId}`}
+                      className="rounded-lg border border-teal-200 px-4 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                    >
+                      Review case
+                    </Link>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-6 py-5">
