@@ -211,8 +211,48 @@ async function FollowUpsContent() {
     overdueInvoices.map((invoice) => [invoice.id, invoice])
   );
 
-  const exceptions = [
-    ...(commitmentsResult.data ?? []).map((item) => ({
+  // One exception per invoice. Active disputes take precedence
+  // over missed commitments because collection contact must pause.
+  type ExceptionItem = {
+    id: string;
+    caseId: string;
+    title: string;
+    detail: string;
+    priority: number;
+  };
+
+  const exceptionsByInvoice = new Map<string, ExceptionItem>();
+
+  const addException = (item: ExceptionItem) => {
+    const collectionCase = caseById.get(item.caseId);
+
+    if (!collectionCase || collectionCase.status === "resolved") {
+      return;
+    }
+
+    if (!invoiceById.has(collectionCase.invoice_id)) {
+      return;
+    }
+
+    const existing = exceptionsByInvoice.get(collectionCase.invoice_id);
+
+    if (!existing || item.priority < existing.priority) {
+      exceptionsByInvoice.set(collectionCase.invoice_id, item);
+    }
+  };
+
+  for (const item of disputesResult.data ?? []) {
+    addException({
+      id: `dispute-${item.id}`,
+      caseId: item.case_id,
+      title: "Active invoice dispute",
+      detail: item.reason ?? "Review the dispute details",
+      priority: 1,
+    });
+  }
+
+  for (const item of commitmentsResult.data ?? []) {
+    addException({
       id: `commitment-${item.id}`,
       caseId: item.case_id,
       title: "Missed payment commitment",
@@ -220,21 +260,13 @@ async function FollowUpsContent() {
         Number(item.amount),
         item.currency
       )}`,
-    })),
-    ...(disputesResult.data ?? []).map((item) => ({
-      id: `dispute-${item.id}`,
-      caseId: item.case_id,
-      title: "Active invoice dispute",
-      detail: item.reason ?? "Review the dispute details",
-    })),
-  ].filter((item) => {
-    const collectionCase = caseById.get(item.caseId);
-    return (
-      collectionCase &&
-      collectionCase.status !== "resolved" &&
-      invoiceById.has(collectionCase.invoice_id)
-    );
-  });
+      priority: 2,
+    });
+  }
+
+  const exceptions = [...exceptionsByInvoice.values()].sort(
+    (a, b) => a.priority - b.priority
+  );
 
   const withoutCase = overdueInvoices.filter(
     (invoice) => !caseByInvoice.has(invoice.id)
