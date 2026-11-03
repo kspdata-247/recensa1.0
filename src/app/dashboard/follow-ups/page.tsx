@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { ArrowLeft, ClipboardList } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { loadAllRows } from "@/lib/supabase/load-all-rows";
 import { startCollectionCase } from "./actions";
 
 type Customer = {
@@ -147,64 +148,70 @@ async function FollowUpsContent() {
   const now = new Date();
   const today = now.toISOString().slice(0, 10);
 
-  const { data: invoices, error: invoiceError } = await supabase
-    .from("invoices")
-    .select(
-      "id,invoice_number,customer_id,currency,outstanding_amount,due_date,status,customers(id,name,email)"
-    )
-    .eq("organization_id", organizationId)
-    .eq("status", "open")
-    .gt("outstanding_amount", 0)
-    .lt("due_date", today)
-    .order("due_date", { ascending: true })
-    .limit(1000);
+  const [invoices, cases, commitments, disputes] = await Promise.all([
+    loadAllRows(async (from, to) => {
+      const { data, error } = await supabase
+        .from("invoices")
+        .select(
+          "id,invoice_number,customer_id,currency,outstanding_amount,due_date,status,customers(id,name,email)"
+        )
+        .eq("organization_id", organizationId)
+        .eq("status", "open")
+        .gt("outstanding_amount", 0)
+        .lt("due_date", today)
+        .order("due_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to);
 
-  if (invoiceError) {
-    throw new Error("Unable to load overdue invoices.");
-  }
+      return { data, error };
+    }),
+    loadAllRows(async (from, to) => {
+      const { data, error } = await supabase
+        .from("collection_cases")
+        .select("id,invoice_id,status,next_follow_up_at")
+        .eq("organization_id", organizationId)
+        .order("id", { ascending: true })
+        .range(from, to);
 
-  const { data: cases, error: caseError } = await supabase
-    .from("collection_cases")
-    .select("id,invoice_id,status,next_follow_up_at")
-    .eq("organization_id", organizationId)
-    .limit(1000);
+      return { data, error };
+    }),
+    loadAllRows(async (from, to) => {
+      const { data, error } = await supabase
+        .from("payment_commitments")
+        .select("id,case_id,promised_date,amount,currency,status")
+        .eq("organization_id", organizationId)
+        .in("status", ["pending", "missed"])
+        .lte("promised_date", today)
+        .order("promised_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to);
 
-  if (caseError) {
-    throw new Error("Unable to load collection cases.");
-  }
+      return { data, error };
+    }),
+    loadAllRows(async (from, to) => {
+      const { data, error } = await supabase
+        .from("invoice_disputes")
+        .select("id,case_id,status,reason")
+        .eq("organization_id", organizationId)
+        .in("status", ["open", "under_review"])
+        .order("id", { ascending: true })
+        .range(from, to);
 
-  const [commitmentsResult, disputesResult] = await Promise.all([
-    supabase
-      .from("payment_commitments")
-      .select("id,case_id,promised_date,amount,currency,status")
-      .eq("organization_id", organizationId)
-      .in("status", ["pending", "missed"])
-      .lte("promised_date", today)
-      .order("promised_date", { ascending: true })
-      .limit(1000),
-    supabase
-      .from("invoice_disputes")
-      .select("id,case_id,status,reason")
-      .eq("organization_id", organizationId)
-      .in("status", ["open", "under_review"])
-      .limit(1000),
+      return { data, error };
+    }),
   ]);
 
-  if (commitmentsResult.error || disputesResult.error) {
-    throw new Error("Unable to load collection exceptions.");
-  }
-
   const caseByInvoice = new Map(
-    ((cases ?? []) as CollectionCase[]).map((item) => [
+    (cases as CollectionCase[]).map((item) => [
       item.invoice_id,
       item,
     ])
   );
 
-  const overdueInvoices = (invoices ?? []) as Invoice[];
+  const overdueInvoices = invoices as Invoice[];
 
   const caseById = new Map(
-    ((cases ?? []) as CollectionCase[]).map((item) => [item.id, item])
+    (cases as CollectionCase[]).map((item) => [item.id, item])
   );
 
   const invoiceById = new Map(
@@ -241,7 +248,7 @@ async function FollowUpsContent() {
     }
   };
 
-  for (const item of disputesResult.data ?? []) {
+  for (const item of disputes) {
     addException({
       id: `dispute-${item.id}`,
       caseId: item.case_id,
@@ -251,7 +258,7 @@ async function FollowUpsContent() {
     });
   }
 
-  for (const item of commitmentsResult.data ?? []) {
+  for (const item of commitments) {
     addException({
       id: `commitment-${item.id}`,
       caseId: item.case_id,
