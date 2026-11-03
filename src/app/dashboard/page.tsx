@@ -270,6 +270,37 @@ async function DashboardPageContent() {
     ([a], [b]) => a.localeCompare(b)
   );
 
+  const agingBuckets = [
+    "Not yet due",
+    "1–30 days overdue",
+    "31–60 days overdue",
+    "61–90 days overdue",
+    "Over 90 days",
+  ];
+
+  const agingByCurrency = new Map<string, number[]>();
+
+  for (const invoice of invoices) {
+    const days = daysOverdue(invoice.due_date, today);
+
+    const index =
+      days === 0 ? 0 :
+      days <= 30 ? 1 :
+      days <= 60 ? 2 :
+      days <= 90 ? 3 : 4;
+
+    const amounts =
+      agingByCurrency.get(invoice.currency) ??
+      agingBuckets.map(() => 0);
+
+    amounts[index] += Number(invoice.outstanding_amount);
+    agingByCurrency.set(invoice.currency, amounts);
+  }
+
+  const agingRows = [...agingByCurrency.entries()].sort(
+    ([a], [b]) => a.localeCompare(b)
+  );
+
   const sortedInvoices = [...invoices].sort((a, b) => {
     const aOverdue = a.due_date < today;
     const bOverdue = b.due_date < today;
@@ -472,6 +503,47 @@ async function DashboardPageContent() {
               </div>
             )}
           </div>
+        </section>
+
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
+          <h2 className="text-lg font-semibold text-slate-900">
+            Receivables aging
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Outstanding balances grouped by days past due, separately by currency.
+          </p>
+
+          {agingRows.length === 0 ? (
+            <p className="mt-6 text-sm text-slate-500">
+              No outstanding balances to analyze.
+            </p>
+          ) : (
+            <div className="mt-6 space-y-5">
+              {agingRows.map(([currency, amounts]) => (
+                <div
+                  key={currency}
+                  className="overflow-hidden rounded-xl border border-slate-200"
+                >
+                  <div className="bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-800">
+                    {currency}
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {agingBuckets.map((label, index) => (
+                      <div
+                        key={label}
+                        className="flex items-center justify-between gap-4 px-4 py-3 text-sm"
+                      >
+                        <span className="text-slate-600">{label}</span>
+                        <span className="font-semibold tabular-nums text-slate-900">
+                          {money(amounts[index], currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
