@@ -15,6 +15,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { loadAllRows } from "@/lib/supabase/load-all-rows";
 import { ActivityForm } from "./activity-form";
 import { ScheduleFollowUpForm } from "./schedule-form";
 import { MessageDraftForm } from "./message-draft-form";
@@ -131,7 +132,13 @@ function statusLabel(value: string) {
   return labels[value] ?? value.replaceAll("_", " ");
 }
 
-async function CaseDetailContent({ id }: { id: string }) {
+async function CaseDetailContent({
+  id,
+  timelinePage,
+}: {
+  id: string;
+  timelinePage: number;
+}) {
   await connection();
 
   const supabase = await createClient();
@@ -242,7 +249,6 @@ async function CaseDetailContent({ id }: { id: string }) {
 
   const [
     { data: customerData, error: customerError },
-    { data: activityData, error: activityError },
     { data: commitmentData, error: commitmentError },
     { data: disputeData, error: disputeError },
   ] = await Promise.all([
@@ -252,13 +258,6 @@ async function CaseDetailContent({ id }: { id: string }) {
       .eq("id", invoice.customer_id)
       .eq("organization_id", organizationId)
       .single(),
-    supabase
-      .from("collection_activities")
-      .select("id,activity_type,content,occurred_at")
-      .eq("organization_id", organizationId)
-      .eq("case_id", collectionCase.id)
-      .order("occurred_at", { ascending: false })
-      .limit(100),
     supabase
       .from("payment_commitments")
       .select("id,amount,currency,promised_date,status,notes,created_at")
@@ -277,10 +276,6 @@ async function CaseDetailContent({ id }: { id: string }) {
 
   if (customerError || !customerData) {
     throw new Error("Unable to load customer.");
-  }
-
-  if (activityError) {
-    throw new Error("Unable to load activity history.");
   }
 
   const customer = customerData as CustomerRecord;
@@ -302,7 +297,17 @@ async function CaseDetailContent({ id }: { id: string }) {
     (commitment) => commitment.status === "pending"
   );
 
-  const activities = (activityData ?? []) as ActivityRecord[];
+  const activities = await loadAllRows<ActivityRecord>(async (from, to) =>
+    await supabase
+      .from("collection_activities")
+      .select("id,activity_type,content,occurred_at")
+      .eq("organization_id", organizationId)
+      .eq("case_id", collectionCase.id)
+      .order("occurred_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to)
+  );
+
   const deliveries = (deliveryResult.data ?? []) as DeliveryRecord[];
 
   const timelineEvents = [
@@ -330,6 +335,20 @@ async function CaseDetailContent({ id }: { id: string }) {
   ].sort((a, b) =>
     b.timestamp.localeCompare(a.timestamp) ||
     a.id.localeCompare(b.id)
+  );
+
+  const timelinePageSize = 50;
+  const timelineTotalPages = Math.max(
+    1,
+    Math.ceil(timelineEvents.length / timelinePageSize)
+  );
+  const currentTimelinePage = Math.min(
+    Math.max(1, timelinePage),
+    timelineTotalPages
+  );
+  const visibleTimelineEvents = timelineEvents.slice(
+    (currentTimelinePage - 1) * timelinePageSize,
+    currentTimelinePage * timelinePageSize
   );
 
   return (
@@ -831,7 +850,7 @@ async function CaseDetailContent({ id }: { id: string }) {
               </div>
             ) : (
               <div className="mt-6 divide-y divide-slate-100">
-                {timelineEvents.map((event) => (
+                {visibleTimelineEvents.map((event) => (
                   <div key={event.id} className="py-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
@@ -851,6 +870,36 @@ async function CaseDetailContent({ id }: { id: string }) {
                     </p>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {timelineTotalPages > 1 && (
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5">
+                <p className="text-sm text-slate-500">
+                  Page {currentTimelinePage} of {timelineTotalPages}
+                  {" · "}
+                  {timelineEvents.length} events
+                </p>
+
+                <div className="flex gap-2">
+                  {currentTimelinePage > 1 && (
+                    <Link
+                      href={`?timelinePage=${currentTimelinePage - 1}`}
+                      className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      Previous
+                    </Link>
+                  )}
+
+                  {currentTimelinePage < timelineTotalPages && (
+                    <Link
+                      href={`?timelinePage=${currentTimelinePage + 1}`}
+                      className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      Next
+                    </Link>
+                  )}
+                </div>
               </div>
             )}
           </section>
@@ -906,21 +955,37 @@ async function CaseDetailContent({ id }: { id: string }) {
 
 async function CaseRouteContent({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ timelinePage?: string | string[] }>;
 }) {
-  const { id } = await params;
-  return <CaseDetailContent id={id} />;
+  const [{ id }, query] = await Promise.all([params, searchParams]);
+
+  const rawPage = Array.isArray(query.timelinePage)
+    ? query.timelinePage[0]
+    : query.timelinePage;
+
+  const parsedPage = Number(rawPage);
+
+  const timelinePage =
+    rawPage && Number.isSafeInteger(parsedPage) && parsedPage > 0
+      ? parsedPage
+      : 1;
+
+  return <CaseDetailContent id={id} timelinePage={timelinePage} />;
 }
 
 export default function CaseDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ timelinePage?: string | string[] }>;
 }) {
   return (
     <Suspense fallback={<div className="p-10">Loading collection case...</div>}>
-      <CaseRouteContent params={params} />
+      <CaseRouteContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
