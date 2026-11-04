@@ -303,6 +303,34 @@ async function CaseDetailContent({ id }: { id: string }) {
   );
 
   const activities = (activityData ?? []) as ActivityRecord[];
+  const deliveries = (deliveryResult.data ?? []) as DeliveryRecord[];
+
+  const timelineEvents = [
+    ...activities.map((activity) => ({
+      id: `activity-${activity.id}`,
+      timestamp: activity.occurred_at,
+      title: statusLabel(activity.activity_type),
+      description: activity.content,
+      source: "activity" as const,
+    })),
+    ...deliveries.map((delivery) => ({
+      id: `email-${delivery.id}`,
+      timestamp: delivery.requested_at,
+      title:
+        delivery.status === "sent"
+          ? "Email accepted by Gmail"
+          : delivery.status === "failed"
+            ? "Email not sent"
+            : delivery.status === "unknown"
+              ? "Email outcome unknown"
+              : "Email attempt pending",
+      description: `${delivery.sender_email} → ${delivery.recipient_email}`,
+      source: "email" as const,
+    })),
+  ].sort((a, b) =>
+    b.timestamp.localeCompare(a.timestamp) ||
+    a.id.localeCompare(b.id)
+  );
 
   return (
     <main className="min-h-screen bg-slate-50">
@@ -776,7 +804,7 @@ async function CaseDetailContent({ id }: { id: string }) {
             <div className="flex items-center gap-2">
               <History size={19} className="text-teal-700" />
               <h2 className="font-semibold text-slate-900">
-                Activity history
+                Collection timeline
               </h2>
             </div>
 
@@ -791,7 +819,7 @@ async function CaseDetailContent({ id }: { id: string }) {
               />
             )}
 
-            {activities.length === 0 ? (
+            {timelineEvents.length === 0 ? (
               <div className="mt-8 rounded-xl bg-slate-50 px-5 py-10 text-center">
                 <p className="font-medium text-slate-700">
                   No activity recorded yet
@@ -803,18 +831,23 @@ async function CaseDetailContent({ id }: { id: string }) {
               </div>
             ) : (
               <div className="mt-6 divide-y divide-slate-100">
-                {activities.map((activity) => (
-                  <div key={activity.id} className="py-4">
+                {timelineEvents.map((event) => (
+                  <div key={event.id} className="py-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-slate-800">
-                        {statusLabel(activity.activity_type)}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-slate-800">
+                          {event.title}
+                        </p>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+                          {event.source === "email" ? "Gmail" : "Case activity"}
+                        </span>
+                      </div>
                       <span className="text-xs text-slate-500">
-                        {new Date(activity.occurred_at).toLocaleString("en-US")}
+                        {new Date(event.timestamp).toLocaleString("en-US")}
                       </span>
                     </div>
-                    <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
-                      {activity.content}
+                    <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-600">
+                      {event.description}
                     </p>
                   </div>
                 ))}
