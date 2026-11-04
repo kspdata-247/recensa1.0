@@ -89,11 +89,21 @@ function SummaryCard({
 }
 
 async function DashboardPageContent({
-  page,
+  searchParams,
 }: {
-  page: number;
+  searchParams: Promise<{ page?: string | string[] }>;
 }) {
   await connection();
+
+  const params = await searchParams;
+  const rawPage = Array.isArray(params.page)
+    ? params.page[0]
+    : params.page;
+  const parsedPage = Number(rawPage);
+  const page =
+    rawPage && Number.isSafeInteger(parsedPage) && parsedPage > 0
+      ? parsedPage
+      : 1;
 
   const supabase = await createClient();
 
@@ -776,20 +786,11 @@ async function DashboardPageContent({
   );
 }
 
-export default async function DashboardPage({
+export default function DashboardPage({
   searchParams,
 }: {
   searchParams: Promise<{ page?: string | string[] }>;
 }) {
-  const params = await searchParams;
-  const rawPage = Array.isArray(params.page)
-    ? params.page[0]
-    : params.page;
-  const parsedPage = Number(rawPage);
-  const page =
-    rawPage && Number.isSafeInteger(parsedPage) && parsedPage > 0
-      ? parsedPage
-      : 1;
 
   return (
     <Suspense
@@ -801,7 +802,7 @@ export default async function DashboardPage({
         </main>
       }
     >
-      <DashboardPageContent page={page} />
+      <DashboardPageContent searchParams={searchParams} />
     </Suspense>
   );
 }

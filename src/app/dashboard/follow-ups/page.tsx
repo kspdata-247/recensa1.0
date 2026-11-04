@@ -117,11 +117,21 @@ function followUpSchedule(value: string | null, now: Date) {
 }
 
 async function FollowUpsContent({
-  page,
+  searchParams,
 }: {
-  page: number;
+  searchParams: Promise<{ page?: string | string[] }>;
 }) {
   await connection();
+
+  const params = await searchParams;
+  const rawPage = Array.isArray(params.page)
+    ? params.page[0]
+    : params.page;
+  const parsedPage = Number(rawPage);
+  const page =
+    rawPage && Number.isSafeInteger(parsedPage) && parsedPage > 0
+      ? parsedPage
+      : 1;
 
   const supabase = await createClient();
 
@@ -801,24 +811,15 @@ async function FollowUpsContent({
   );
 }
 
-export default async function FollowUpsPage({
+export default function FollowUpsPage({
   searchParams,
 }: {
   searchParams: Promise<{ page?: string | string[] }>;
 }) {
-  const params = await searchParams;
-  const rawPage = Array.isArray(params.page)
-    ? params.page[0]
-    : params.page;
-  const parsedPage = Number(rawPage);
-  const page =
-    rawPage && Number.isSafeInteger(parsedPage) && parsedPage > 0
-      ? parsedPage
-      : 1;
 
   return (
     <Suspense fallback={<div className="p-10">Loading Follow-up Desk...</div>}>
-      <FollowUpsContent page={page} />
+      <FollowUpsContent searchParams={searchParams} />
     </Suspense>
   );
 }
