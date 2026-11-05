@@ -247,66 +247,27 @@ async function FollowUpsContent({
     overdueInvoices.map((invoice) => [invoice.id, invoice])
   );
 
-  // One exception per invoice. Active disputes take precedence
-  // over missed commitments because collection contact must pause.
-  type ExceptionItem = {
-    id: string;
-    caseId: string;
-    title: string;
-    detail: string;
-    priority: number;
-  };
-
-  const exceptionsByInvoice = new Map<string, ExceptionItem>();
-
-  const addException = (item: ExceptionItem) => {
-    const collectionCase = caseById.get(item.caseId);
-
-    if (!collectionCase || collectionCase.status === "resolved") {
-      return;
-    }
-
-    if (!invoiceById.has(collectionCase.invoice_id)) {
-      return;
-    }
-
-    const existing = exceptionsByInvoice.get(collectionCase.invoice_id);
-
-    if (!existing || item.priority < existing.priority) {
-      exceptionsByInvoice.set(collectionCase.invoice_id, item);
-    }
-  };
-
-  for (const item of disputes) {
-    addException({
-      id: `dispute-${item.id}`,
+  // Active disputes have their own review queue.
+  // Payment commitments are displayed separately below.
+  const activeDisputeQueue = disputes
+    .filter((item) => {
+      const collectionCase = caseById.get(item.case_id);
+      return (
+        collectionCase &&
+        collectionCase.status !== "resolved" &&
+        invoiceById.has(collectionCase.invoice_id)
+      );
+    })
+    .map((item) => ({
+      id: item.id,
       caseId: item.case_id,
-      title: "Active invoice dispute",
-      detail: item.reason ?? "Review the dispute details",
-      priority: 1,
-    });
-  }
-
-  for (const item of commitments) {
-    addException({
-      id: `commitment-${item.id}`,
-      caseId: item.case_id,
-      title:
-        item.status === "missed" || item.promised_date < today
-          ? "Missed payment commitment"
-          : "Payment commitment due today",
-      detail: `Promised ${formatDate(item.promised_date)} · ${formatMoney(
-        Number(item.amount),
-        item.currency
-      )}`,
-      priority:
-        item.status === "missed" || item.promised_date < today ? 2 : 3,
-    });
-  }
-
-  const exceptions = [...exceptionsByInvoice.values()].sort(
-    (a, b) => a.priority - b.priority
-  );
+      reason: item.reason,
+    }))
+    .sort(
+      (a, b) =>
+        a.caseId.localeCompare(b.caseId) ||
+        a.id.localeCompare(b.id)
+    );
 
   // Active disputes and pending commitments pause ordinary reminders,
   // independently of the collection case's cached status.
@@ -360,8 +321,6 @@ async function FollowUpsContent({
         a.id.localeCompare(b.id)
     );
 
-  // Outstanding payment promises requiring an operator review.
-  // A past promised date is not automatically a confirmed missed payment.
   const withoutCase = overdueInvoices.filter(
     (invoice) => !caseByInvoice.has(invoice.id)
   ).length;
@@ -719,22 +678,27 @@ async function FollowUpsContent({
 
         <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-6 py-5">
-            <h2 className="text-lg font-semibold text-slate-900">
-              Exceptions requiring review
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold text-slate-900">
+                Active disputes
+              </h2>
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-700">
+                {activeDisputeQueue.length} open
+              </span>
+            </div>
             <p className="mt-1 text-sm text-slate-500">
-              Missed payment commitments and active disputes.
-              Review these separately from ordinary reminders.
+              Review unresolved invoice disputes separately from payment promises.
+              Routine reminders remain paused while a dispute is active.
             </p>
           </div>
 
-          {exceptions.length === 0 ? (
+          {activeDisputeQueue.length === 0 ? (
             <p className="px-6 py-8 text-sm text-slate-500">
-              No exceptions among the loaded overdue invoices.
+              No active disputes among overdue invoices.
             </p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {exceptions.map((item) => {
+              {activeDisputeQueue.slice(0, 50).map((item) => {
                 const collectionCase = caseById.get(item.caseId);
                 const invoice = collectionCase
                   ? invoiceById.get(collectionCase.invoice_id)
@@ -753,26 +717,29 @@ async function FollowUpsContent({
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900">
-                        {item.title}
+                        {customer?.name ?? "Unknown customer"}
                       </p>
                       <p className="mt-1 text-sm text-slate-600">
-                        {customer?.name ?? "Unknown customer"} ·{" "}
-                        {invoice.invoice_number}
+                        Invoice {invoice.invoice_number}
                       </p>
                       <p className="mt-1 break-words text-xs text-slate-500">
-                        {item.detail}
+                        {item.reason ?? "Review the dispute details"}
                       </p>
                     </div>
-
                     <Link
                       href={`/dashboard/follow-ups/${item.caseId}`}
                       className="rounded-lg border border-teal-200 px-4 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50"
                     >
-                      Review case
+                      Review dispute
                     </Link>
                   </div>
                 );
               })}
+              {activeDisputeQueue.length > 50 && (
+                <p className="px-6 py-4 text-sm text-slate-500">
+                  Showing the first 50 of {activeDisputeQueue.length} disputes.
+                </p>
+              )}
             </div>
           )}
         </section>
