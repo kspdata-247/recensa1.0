@@ -202,13 +202,17 @@ async function CaseDetailContent({
 
   const messageDrafts = (messageDraftData ?? []) as MessageDraftRecord[];
 
-  const [deliveryResult, mailboxResult] = await Promise.all([
-    supabase
-      .from("collection_message_deliveries")
-      .select("id,draft_id,status,sender_email,recipient_email,requested_at")
-      .eq("organization_id", organizationId)
-      .eq("case_id", collectionCase.id)
-      .order("requested_at", { ascending: false }),
+  const [deliveries, mailboxResult] = await Promise.all([
+    loadAllRows<DeliveryRecord>(async (from, to) =>
+      await supabase
+        .from("collection_message_deliveries")
+        .select("id,draft_id,status,sender_email,recipient_email,requested_at")
+        .eq("organization_id", organizationId)
+        .eq("case_id", collectionCase.id)
+        .order("requested_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to)
+    ),
     supabase
       .from("company_email_connections")
       .select("id,email_address")
@@ -219,15 +223,18 @@ async function CaseDetailContent({
       .maybeSingle(),
   ]);
 
-  if (deliveryResult.error || mailboxResult.error) {
-    throw new Error("Unable to load email delivery information.");
+  if (mailboxResult.error) {
+    throw new Error("Unable to load email connection information.");
   }
 
-  const deliveryByDraft = new Map(
-    ((deliveryResult.data ?? []) as DeliveryRecord[]).map(
-      (delivery) => [delivery.draft_id, delivery]
-    )
-  );
+  // Deliveries are newest first. Retain the latest record per draft.
+  const deliveryByDraft = new Map<string, DeliveryRecord>();
+
+  for (const delivery of deliveries) {
+    if (!deliveryByDraft.has(delivery.draft_id)) {
+      deliveryByDraft.set(delivery.draft_id, delivery);
+    }
+  }
 
   const connectedMailbox = mailboxResult.data;
 
@@ -307,8 +314,6 @@ async function CaseDetailContent({
       .order("id", { ascending: false })
       .range(from, to)
   );
-
-  const deliveries = (deliveryResult.data ?? []) as DeliveryRecord[];
 
   const timelineEvents = [
     ...activities.map((activity) => ({
