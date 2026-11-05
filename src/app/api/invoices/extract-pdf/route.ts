@@ -63,8 +63,11 @@ export async function POST(request: Request) {
 
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
 
-    pdfjs.GlobalWorkerOptions.workerSrc =
-      require.resolve("pdfjs-dist/legacy/build/pdf.worker.mjs");
+    const workerPath = await import.meta.resolve(
+      "pdfjs-dist/legacy/build/pdf.worker.mjs"
+    );
+
+    pdfjs.GlobalWorkerOptions.workerSrc = workerPath;
 
     let document;
     const loadingTask = pdfjs.getDocument({
