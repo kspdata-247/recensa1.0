@@ -208,6 +208,7 @@ export async function sendApprovedMessage(formData: FormData) {
   } catch (error) {
     const uncertain =
       gmailAttempted ||
+      acceptedGmailMessageId !== null ||
       (error instanceof Error &&
         error.message === "GMAIL_OUTCOME_UNKNOWN");
 
