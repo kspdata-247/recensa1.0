@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { InvoiceImport } from "@/components/import/invoice-import";
+import { PdfInvoiceImport } from "@/components/import/pdf-invoice-import";
 
 async function ImportPageContent() {
   await connection();
@@ -22,7 +23,16 @@ async function ImportPageContent() {
   if (error) throw new Error("Unable to load workspace.");
   if (!membership) redirect("/onboarding");
 
-  return <InvoiceImport />;
+  return (
+    <>
+      <div className="bg-slate-50 px-6 pt-8">
+        <div className="mx-auto max-w-6xl">
+          <PdfInvoiceImport />
+        </div>
+      </div>
+      <InvoiceImport />
+    </>
+  );
 }
 
 export default function ImportPage() {

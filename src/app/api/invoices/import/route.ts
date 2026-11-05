@@ -21,19 +21,24 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: membership, error: membershipError } = await supabase
+    const { data: memberships, error: membershipError } = await supabase
       .from("organization_members")
-      .select("organization_id")
+      .select("organization_id,role")
       .eq("user_id", user.id)
-      .limit(1)
-      .maybeSingle();
+      .limit(2);
 
-    if (membershipError || !membership) {
+    if (
+      membershipError ||
+      memberships?.length !== 1 ||
+      !["owner", "admin"].includes(memberships[0].role)
+    ) {
       return NextResponse.json(
-        { error: "No company workspace found." },
+        { error: "Invoice import requires owner or admin access to one company." },
         { status: 403 }
       );
     }
+
+    const membership = memberships[0];
 
     const contentLength = Number(request.headers.get("content-length"));
 

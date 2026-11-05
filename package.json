@@ -17,6 +17,7 @@
     "next": "16.4.3",
     "openai": "^7.47.0",
     "papaparse": "^5.7.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "tailwind-merge": "^3.7.0"
