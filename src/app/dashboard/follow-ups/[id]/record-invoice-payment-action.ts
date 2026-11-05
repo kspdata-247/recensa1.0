@@ -20,7 +20,7 @@ export async function recordInvoicePayment(formData: FormData) {
 
   if (
     typeof amount !== "string" ||
-    !/^\\d{1,16}(?:\\.\\d{1,2})?$/.test(amount) ||
+    !/^\d{1,16}(?:\.\d{1,2})?$/.test(amount) ||
     !/[1-9]/.test(amount)
   ) {
     throw new Error("Enter a valid positive payment amount.");
