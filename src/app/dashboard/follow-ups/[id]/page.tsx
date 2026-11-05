@@ -552,6 +552,20 @@ async function CaseDetailContent({
                     <p className="mt-1 text-sm text-slate-500">
                       Promised for {formatDate(commitment.promised_date)}
                     </p>
+                    {commitment.status === "pending" &&
+                      commitment.promised_date <
+                        new Date().toISOString().slice(0, 10) && (
+                        <p className="mt-2 text-sm font-semibold text-red-700">
+                          Payment promise overdue — review and record outcome
+                        </p>
+                      )}
+                    {commitment.status === "pending" &&
+                      commitment.promised_date ===
+                        new Date().toISOString().slice(0, 10) && (
+                        <p className="mt-2 text-sm font-semibold text-amber-700">
+                          Payment promised today
+                        </p>
+                      )}
                     {commitment.notes && (
                       <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
                         {commitment.notes}
