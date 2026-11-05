@@ -119,7 +119,11 @@ function followUpSchedule(value: string | null, now: Date) {
 async function FollowUpsContent({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string | string[] }>;
+  searchParams: Promise<{
+    page?: string | string[];
+    actions?: string | string[];
+    upcoming?: string | string[];
+  }>;
 }) {
   await connection();
 
@@ -132,6 +136,17 @@ async function FollowUpsContent({
     rawPage && Number.isSafeInteger(parsedPage) && parsedPage > 0
       ? parsedPage
       : 1;
+
+  const parseQueuePage = (value: string | string[] | undefined) => {
+    const raw = Array.isArray(value) ? value[0] : value;
+    const parsed = Number(raw);
+    return raw && Number.isSafeInteger(parsed) && parsed > 0
+      ? parsed
+      : 1;
+  };
+
+  const requestedActionPage = parseQueuePage(params.actions);
+  const requestedUpcomingPage = parseQueuePage(params.upcoming);
 
   const supabase = await createClient();
 
@@ -455,6 +470,31 @@ async function FollowUpsContent({
     (a.scheduledAt ?? "").localeCompare(b.scheduledAt ?? "")
   );
 
+  const queuePageSize = 25;
+  const actionTotalPages = Math.max(
+    1,
+    Math.ceil(actionItems.length / queuePageSize)
+  );
+  const upcomingTotalPages = Math.max(
+    1,
+    Math.ceil(upcomingItems.length / queuePageSize)
+  );
+
+  const actionPage = Math.min(requestedActionPage, actionTotalPages);
+  const upcomingPage = Math.min(requestedUpcomingPage, upcomingTotalPages);
+
+  const queueUrl = (key: "actions" | "upcoming", target: number) => {
+    const query = new URLSearchParams();
+    if (page > 1) query.set("page", String(page));
+    if (key !== "actions" && actionPage > 1)
+      query.set("actions", String(actionPage));
+    if (key !== "upcoming" && upcomingPage > 1)
+      query.set("upcoming", String(upcomingPage));
+    if (target > 1) query.set(key, String(target));
+    const qs = query.toString();
+    return `/dashboard/follow-ups${qs ? `?${qs}` : ""}#${key}-queue`;
+  };
+
   const currentPage = Math.min(
     Math.max(1, page),
     Math.max(1, Math.ceil(overdueInvoices.length / 50))
@@ -737,7 +777,7 @@ async function FollowUpsContent({
           )}
         </section>
 
-        <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
+        <section id="actions-queue" className="mt-8 rounded-2xl border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-6 py-5">
             <h2 className="text-lg font-semibold text-slate-900">
               Action Queue
@@ -754,7 +794,12 @@ async function FollowUpsContent({
             </p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {actionItems.map((item) => {
+              {actionItems
+                .slice(
+                  (actionPage - 1) * queuePageSize,
+                  actionPage * queuePageSize
+                )
+                .map((item) => {
                 const customer = Array.isArray(item.invoice.customers)
                   ? item.invoice.customers[0]
                   : item.invoice.customers;
@@ -827,10 +872,35 @@ async function FollowUpsContent({
               })}
             </div>
           )}
+        {actionTotalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
+            <span className="text-sm text-slate-500">
+              Page {actionPage} of {actionTotalPages} · {actionItems.length} cases
+            </span>
+            <div className="flex gap-2">
+              {actionPage > 1 && (
+                <Link
+                  href={queueUrl("actions", actionPage - 1)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Previous
+                </Link>
+              )}
+              {actionPage < actionTotalPages && (
+                <Link
+                  href={queueUrl("actions", actionPage + 1)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Next
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
         </section>
 
         {upcomingItems.length > 0 && (
-          <section className="mt-6 rounded-2xl border border-slate-200 bg-white">
+          <section id="upcoming-queue" className="mt-6 rounded-2xl border border-slate-200 bg-white">
             <div className="border-b border-slate-100 px-6 py-5">
               <h2 className="font-semibold text-slate-900">
                 Upcoming follow-ups
@@ -841,7 +911,12 @@ async function FollowUpsContent({
             </div>
 
             <div className="divide-y divide-slate-100">
-              {upcomingItems.map((item) => {
+              {upcomingItems
+                .slice(
+                  (upcomingPage - 1) * queuePageSize,
+                  upcomingPage * queuePageSize
+                )
+                .map((item) => {
                 const customer = Array.isArray(item.invoice.customers)
                   ? item.invoice.customers[0]
                   : item.invoice.customers;
@@ -873,6 +948,31 @@ async function FollowUpsContent({
                 );
               })}
             </div>
+        {upcomingTotalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
+            <span className="text-sm text-slate-500">
+              Page {upcomingPage} of {upcomingTotalPages} · {upcomingItems.length} cases
+            </span>
+            <div className="flex gap-2">
+              {upcomingPage > 1 && (
+                <Link
+                  href={queueUrl("upcoming", upcomingPage - 1)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Previous
+                </Link>
+              )}
+              {upcomingPage < upcomingTotalPages && (
+                <Link
+                  href={queueUrl("upcoming", upcomingPage + 1)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Next
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
           </section>
         )}
 
@@ -1034,7 +1134,11 @@ async function FollowUpsContent({
 export default function FollowUpsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string | string[] }>;
+  searchParams: Promise<{
+    page?: string | string[];
+    actions?: string | string[];
+    upcoming?: string | string[];
+  }>;
 }) {
 
   return (
