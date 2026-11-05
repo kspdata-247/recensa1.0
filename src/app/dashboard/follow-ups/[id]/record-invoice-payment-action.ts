@@ -28,7 +28,7 @@ export async function recordInvoicePayment(formData: FormData) {
 
   if (
     typeof paymentDate !== "string" ||
-    !/^\\d{4}-\\d{2}-\\d{2}$/.test(paymentDate) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(paymentDate) ||
     Number.isNaN(Date.parse(paymentDate + "T00:00:00Z")) ||
     paymentDate > new Date().toISOString().slice(0, 10)
   ) {
