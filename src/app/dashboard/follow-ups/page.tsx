@@ -123,6 +123,8 @@ async function FollowUpsContent({
     page?: string | string[];
     actions?: string | string[];
     upcoming?: string | string[];
+    promises?: string | string[];
+    disputes?: string | string[];
   }>;
 }) {
   await connection();
@@ -147,6 +149,8 @@ async function FollowUpsContent({
 
   const requestedActionPage = parseQueuePage(params.actions);
   const requestedUpcomingPage = parseQueuePage(params.upcoming);
+  const requestedPromisePage = parseQueuePage(params.promises);
+  const requestedDisputePage = parseQueuePage(params.disputes);
 
   const supabase = await createClient();
 
@@ -429,6 +433,16 @@ async function FollowUpsContent({
     (a.scheduledAt ?? "").localeCompare(b.scheduledAt ?? "")
   );
 
+  const reviewPageSize = 25;
+  const promiseTotalPages = Math.max(
+    1, Math.ceil(paymentPromiseQueue.length / reviewPageSize)
+  );
+  const disputeTotalPages = Math.max(
+    1, Math.ceil(activeDisputeQueue.length / reviewPageSize)
+  );
+  const promisePage = Math.min(requestedPromisePage, promiseTotalPages);
+  const disputePage = Math.min(requestedDisputePage, disputeTotalPages);
+
   const queuePageSize = 25;
   const actionTotalPages = Math.max(
     1,
@@ -442,14 +456,25 @@ async function FollowUpsContent({
   const actionPage = Math.min(requestedActionPage, actionTotalPages);
   const upcomingPage = Math.min(requestedUpcomingPage, upcomingTotalPages);
 
-  const queueUrl = (key: "actions" | "upcoming", target: number) => {
+  const queueUrl = (
+    key: "actions" | "upcoming" | "promises" | "disputes",
+    target: number
+  ) => {
     const query = new URLSearchParams();
+    const pages = {
+      actions: actionPage,
+      upcoming: upcomingPage,
+      promises: promisePage,
+      disputes: disputePage,
+    };
+
     if (page > 1) query.set("page", String(page));
-    if (key !== "actions" && actionPage > 1)
-      query.set("actions", String(actionPage));
-    if (key !== "upcoming" && upcomingPage > 1)
-      query.set("upcoming", String(upcomingPage));
-    if (target > 1) query.set(key, String(target));
+
+    for (const [name, value] of Object.entries(pages)) {
+      const selected = name === key ? target : value;
+      if (selected > 1) query.set(name, String(selected));
+    }
+
     const qs = query.toString();
     return `/dashboard/follow-ups${qs ? `?${qs}` : ""}#${key}-queue`;
   };
@@ -510,7 +535,7 @@ async function FollowUpsContent({
           ))}
         </div>
 
-        <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
+        <section id="promises-queue" className="mt-8 rounded-2xl border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-6 py-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-semibold text-slate-900">
@@ -532,7 +557,12 @@ async function FollowUpsContent({
             </p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {paymentPromiseQueue.slice(0, 50).map((item) => {
+              {paymentPromiseQueue
+                .slice(
+                  (promisePage - 1) * reviewPageSize,
+                  promisePage * reviewPageSize
+                )
+                .map((item) => {
                 const customer = Array.isArray(item.invoice.customers)
                   ? item.invoice.customers[0]
                   : item.invoice.customers;
@@ -584,18 +614,40 @@ async function FollowUpsContent({
                   </div>
                 );
               })}
-              {paymentPromiseQueue.length > 50 && (
-                <p className="px-6 py-4 text-sm text-slate-500">
-                  Showing the first 50 of {paymentPromiseQueue.length} promises.
-                </p>
-              )}
+
             </div>
           )}
-        </section>
+        
+          {promiseTotalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
+              <span className="text-sm text-slate-500">
+                Page {promisePage} of {promiseTotalPages} · {paymentPromiseQueue.length} records
+              </span>
+              <div className="flex gap-2">
+                {promisePage > 1 && (
+                  <Link
+                    href={queueUrl("promises", promisePage - 1)}
+                    className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Previous
+                  </Link>
+                )}
+                {promisePage < promiseTotalPages && (
+                  <Link
+                    href={queueUrl("promises", promisePage + 1)}
+                    className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Next
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
+</section>
 
         
 
-        <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
+        <section id="disputes-queue" className="mt-8 rounded-2xl border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-6 py-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-semibold text-slate-900">
@@ -617,7 +669,12 @@ async function FollowUpsContent({
             </p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {activeDisputeQueue.slice(0, 50).map((item) => {
+              {activeDisputeQueue
+                .slice(
+                  (disputePage - 1) * reviewPageSize,
+                  disputePage * reviewPageSize
+                )
+                .map((item) => {
                 const collectionCase = caseById.get(item.caseId);
                 const invoice = collectionCase
                   ? invoiceById.get(collectionCase.invoice_id)
@@ -654,14 +711,36 @@ async function FollowUpsContent({
                   </div>
                 );
               })}
-              {activeDisputeQueue.length > 50 && (
-                <p className="px-6 py-4 text-sm text-slate-500">
-                  Showing the first 50 of {activeDisputeQueue.length} disputes.
-                </p>
-              )}
+
             </div>
           )}
-        </section>
+        
+          {disputeTotalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
+              <span className="text-sm text-slate-500">
+                Page {disputePage} of {disputeTotalPages} · {activeDisputeQueue.length} records
+              </span>
+              <div className="flex gap-2">
+                {disputePage > 1 && (
+                  <Link
+                    href={queueUrl("disputes", disputePage - 1)}
+                    className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Previous
+                  </Link>
+                )}
+                {disputePage < disputeTotalPages && (
+                  <Link
+                    href={queueUrl("disputes", disputePage + 1)}
+                    className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Next
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
+</section>
 
         <section id="actions-queue" className="mt-8 rounded-2xl border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-6 py-5">
@@ -1024,6 +1103,8 @@ export default function FollowUpsPage({
     page?: string | string[];
     actions?: string | string[];
     upcoming?: string | string[];
+    promises?: string | string[];
+    disputes?: string | string[];
   }>;
 }) {
 
