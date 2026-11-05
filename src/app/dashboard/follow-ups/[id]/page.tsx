@@ -670,8 +670,8 @@ async function CaseDetailContent({
   ? ({
       sent: "Accepted by Gmail",
       failed: "Not sent",
-      unknown: "Outcome unknown",
-      sending: "Sending / status pending",
+      unknown: "Check Gmail - outcome uncertain",
+      sending: "Delivery pending - do not resend",
     }[deliveryByDraft.get(draft.id)!.status] ?? "Delivery recorded")
   : draft.status === "approved"
     ? "Approved · Not sent"
@@ -689,8 +689,8 @@ async function CaseDetailContent({
                             : delivery.status === "failed"
                               ? "Email not sent"
                               : delivery.status === "unknown"
-                                ? "Delivery outcome unknown"
-                                : "Sending status pending"}
+                                ? "Gmail outcome uncertain"
+                                : "Delivery status pending"}
                         </p>
                         <p className="mt-2 break-all text-slate-600">
                           {delivery.sender_email} → {delivery.recipient_email}
@@ -700,7 +700,7 @@ async function CaseDetailContent({
                         </p>
                         {delivery.status !== "sent" && (
                           <p className="mt-2 text-xs text-slate-600">
-                            This draft cannot be sent again. Check the connected
+                            Do not resend this draft. Check the connected
                             mailbox before preparing another reminder.
                           </p>
                         )}
@@ -761,8 +761,8 @@ async function CaseDetailContent({
   ? ({
       sent: "Accepted by Gmail",
       failed: "Not sent",
-      unknown: "Outcome unknown",
-      sending: "Sending / status pending",
+      unknown: "Check Gmail - outcome uncertain",
+      sending: "Delivery pending - do not resend",
     }[deliveryByDraft.get(draft.id)!.status] ?? "Delivery recorded")
   : draft.status === "approved"
     ? "Approved · Not sent"
@@ -779,8 +779,8 @@ async function CaseDetailContent({
                             : delivery.status === "failed"
                               ? "Email not sent"
                               : delivery.status === "unknown"
-                                ? "Delivery outcome unknown"
-                                : "Sending status pending"}
+                                ? "Gmail outcome uncertain"
+                                : "Delivery status pending"}
                         </p>
                         <p className="mt-2 break-all text-slate-600">
                           {delivery.sender_email} → {delivery.recipient_email}
@@ -790,7 +790,7 @@ async function CaseDetailContent({
                         </p>
                         {delivery.status !== "sent" && (
                           <p className="mt-2 text-xs text-slate-600">
-                            This draft cannot be sent again. Check the connected
+                            Do not resend this draft. Check the connected
                             mailbox before preparing another reminder.
                           </p>
                         )}
