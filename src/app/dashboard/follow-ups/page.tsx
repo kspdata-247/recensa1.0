@@ -196,7 +196,6 @@ async function FollowUpsContent({
         .select("id,case_id,promised_date,amount,currency,status")
         .eq("organization_id", organizationId)
         .in("status", ["pending", "missed"])
-        .lte("promised_date", today)
         .order("promised_date", { ascending: true })
         .order("id", { ascending: true })
         .range(from, to);
@@ -294,6 +293,20 @@ async function FollowUpsContent({
     (a, b) => a.priority - b.priority
   );
 
+  // Active disputes and pending commitments pause ordinary reminders,
+  // independently of the collection case's cached status.
+  const blockedCaseIds = new Set<string>();
+
+  for (const dispute of disputes) {
+    blockedCaseIds.add(dispute.case_id);
+  }
+
+  for (const commitment of commitments) {
+    if (commitment.status === "pending") {
+      blockedCaseIds.add(commitment.case_id);
+    }
+  }
+
   const withoutCase = overdueInvoices.filter(
     (invoice) => !caseByInvoice.has(invoice.id)
   ).length;
@@ -332,6 +345,7 @@ async function FollowUpsContent({
     }
 
     if (
+      blockedCaseIds.has(collectionCase.id) ||
       ["disputed", "resolved", "payment_promised"].includes(
         collectionCase.status
       )
