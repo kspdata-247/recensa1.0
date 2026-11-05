@@ -21,6 +21,7 @@ import { ScheduleFollowUpForm } from "./schedule-form";
 import { MessageDraftForm } from "./message-draft-form";
 import { approveMessageDraft } from "./message-draft-actions";
 import { PaymentForm } from "./payment-form";
+import { RecordInvoicePaymentForm } from "./record-invoice-payment-form";
 import { PaymentOutcomeForm } from "./payment-outcome-form";
 import { OpenDisputeForm, ResolveDisputeForm } from "./dispute-forms";
 
@@ -255,6 +256,20 @@ async function CaseDetailContent({
 
   const invoice = invoiceData as InvoiceRecord;
 
+  const { data: invoicePaymentData, error: invoicePaymentError } = await supabase
+    .from("invoice_payments")
+    .select("id,amount,currency,payment_date,payment_reference,notes,recorded_at")
+    .eq("organization_id", organizationId)
+    .eq("invoice_id", invoice.id)
+    .order("recorded_at", { ascending: false })
+    .limit(100);
+
+  if (invoicePaymentError) {
+    throw new Error("Unable to load payment history.");
+  }
+
+  const invoicePayments = invoicePaymentData ?? [];
+
   const [
     { data: customerData, error: customerError },
     { data: commitmentData, error: commitmentError },
@@ -467,6 +482,57 @@ async function CaseDetailContent({
             </p>
           </div>
         </div>
+
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
+          <h2 className="text-lg font-semibold text-slate-900">
+            Received payments
+          </h2>
+          <p className="mt-2 text-sm text-slate-500">
+            Payments recorded in Recensa. Opening balances imported from
+            accounting software are not payment records.
+          </p>
+
+          {invoicePayments.length === 0 ? (
+            <p className="mt-4 text-sm text-slate-500">
+              No payments recorded in Recensa.
+            </p>
+          ) : (
+            <div className="mt-5 divide-y divide-slate-100">
+              {invoicePayments.map((payment) => (
+                <div key={payment.id} className="py-4">
+                  <div className="flex flex-wrap justify-between gap-3">
+                    <span className="font-semibold text-slate-900">
+                      {formatMoney(Number(payment.amount), payment.currency)}
+                    </span>
+                    <span className="text-sm text-slate-500">
+                      Received {formatDate(payment.payment_date)}
+                    </span>
+                  </div>
+                  <p className="mt-2 break-all text-sm text-slate-600">
+                    Reference: {payment.payment_reference}
+                  </p>
+                  {payment.notes && (
+                    <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                      {payment.notes}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {canManage &&
+            invoice.status === "open" &&
+            Number(invoice.outstanding_amount) > 0 &&
+            !hasActiveDispute &&
+            !hasPendingCommitment && (
+              <RecordInvoicePaymentForm
+                caseId={collectionCase.id}
+                currency={invoice.currency}
+                outstanding={Number(invoice.outstanding_amount)}
+              />
+            )}
+        </section>
 
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
           <h2 className="text-lg font-semibold text-slate-900">
