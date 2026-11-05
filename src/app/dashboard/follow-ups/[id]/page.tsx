@@ -22,6 +22,7 @@ import { MessageDraftForm } from "./message-draft-form";
 import { approveMessageDraft } from "./message-draft-actions";
 import { PaymentForm } from "./payment-form";
 import { RecordInvoicePaymentForm } from "./record-invoice-payment-form";
+import { ReverseInvoicePaymentForm } from "./reverse-invoice-payment-form";
 import { PaymentOutcomeForm } from "./payment-outcome-form";
 import { OpenDisputeForm, ResolveDisputeForm } from "./dispute-forms";
 
@@ -270,6 +271,23 @@ async function CaseDetailContent({
 
   const invoicePayments = invoicePaymentData ?? [];
 
+  const { data: reversalData, error: reversalError } =
+    invoicePayments.length > 0
+      ? await supabase
+          .from("invoice_payment_reversals")
+          .select("payment_id,reason,reversed_at")
+          .eq("organization_id", organizationId)
+          .in("payment_id", invoicePayments.map((payment) => payment.id))
+      : { data: [], error: null };
+
+  if (reversalError) {
+    throw new Error("Unable to load payment reversals.");
+  }
+
+  const reversalsByPayment = new Map(
+    (reversalData ?? []).map((reversal) => [reversal.payment_id, reversal])
+  );
+
   const [
     { data: customerData, error: customerError },
     { data: commitmentData, error: commitmentError },
@@ -516,6 +534,19 @@ async function CaseDetailContent({
                       {payment.notes}
                     </p>
                   )}
+                  {reversalsByPayment.has(payment.id) ? (
+                    <div className="mt-3 rounded-lg bg-slate-100 p-3 text-sm text-slate-700">
+                      <p className="font-semibold">Payment reversed</p>
+                      <p className="mt-1 whitespace-pre-wrap">
+                        Reason: {reversalsByPayment.get(payment.id)?.reason}
+                      </p>
+                    </div>
+                  ) : canManage && invoice.status !== "void" ? (
+                    <ReverseInvoicePaymentForm
+                      caseId={collectionCase.id}
+                      paymentId={payment.id}
+                    />
+                  ) : null}
                 </div>
               ))}
             </div>
