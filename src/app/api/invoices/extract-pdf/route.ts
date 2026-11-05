@@ -70,7 +70,14 @@ export async function POST(request: Request) {
       });
     try {
       document = await loadingTask.promise;
-    } catch {
+    } catch (error) {
+      console.error("PDF document loading failed:", {
+        name: error instanceof Error ? error.name : "Unknown",
+        message: error instanceof Error ? error.message : String(error),
+      });
+
+      await loadingTask.destroy().catch(() => {});
+
       return NextResponse.json(
         { error: "Unable to read this PDF. It may be damaged or password protected." },
         { status: 422 }
