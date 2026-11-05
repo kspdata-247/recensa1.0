@@ -307,6 +307,46 @@ async function FollowUpsContent({
     }
   }
 
+  // Outstanding payment promises requiring an operator review.
+  // A past promised date is not automatically a confirmed missed payment.
+  const paymentPromiseQueue = commitments
+    .filter((item) => {
+      const collectionCase = caseById.get(item.case_id);
+      if (!collectionCase || collectionCase.status === "resolved") return false;
+      if (!invoiceById.has(collectionCase.invoice_id)) return false;
+
+      return (
+        item.status === "missed" ||
+        (item.status === "pending" && item.promised_date <= today)
+      );
+    })
+    .map((item) => {
+      const collectionCase = caseById.get(item.case_id)!;
+      const invoice = invoiceById.get(collectionCase.invoice_id)!;
+
+      return {
+        id: item.id,
+        caseId: item.case_id,
+        invoice,
+        amount: Number(item.amount),
+        currency: item.currency,
+        promisedDate: item.promised_date,
+        status: item.status,
+        overdue: item.promised_date < today,
+        hasActiveDispute: disputes.some(
+          (dispute) => dispute.case_id === item.case_id
+        ),
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.status === "missed") - Number(a.status === "missed") ||
+        a.promisedDate.localeCompare(b.promisedDate) ||
+        a.id.localeCompare(b.id)
+    );
+
+  // Outstanding payment promises requiring an operator review.
+  // A past promised date is not automatically a confirmed missed payment.
   const withoutCase = overdueInvoices.filter(
     (invoice) => !caseByInvoice.has(invoice.id)
   ).length;
@@ -470,6 +510,172 @@ async function FollowUpsContent({
             </div>
           ))}
         </div>
+
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-100 px-6 py-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold text-slate-900">
+                Payment promises requiring review
+              </h2>
+              <span className="rounded-full bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-800">
+                {paymentPromiseQueue.length} to review
+              </span>
+            </div>
+            <p className="mt-1 text-sm text-slate-500">
+              Overdue promises, promises due today, and commitments recorded as missed.
+              Verify payment before recording an outcome.
+            </p>
+          </div>
+
+          {paymentPromiseQueue.length === 0 ? (
+            <p className="px-6 py-8 text-sm text-slate-500">
+              No payment promises currently require review.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {paymentPromiseQueue.slice(0, 50).map((item) => {
+                const customer = Array.isArray(item.invoice.customers)
+                  ? item.invoice.customers[0]
+                  : item.invoice.customers;
+
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-4 px-6 py-4"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {customer?.name ?? "Unknown customer"}
+                      </p>
+                      <p className="mt-1 text-sm text-slate-500">
+                        Invoice {item.invoice.invoice_number} ·{" "}
+                        {formatMoney(item.amount, item.currency)}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Promised for {formatDate(item.promisedDate)}
+                      </p>
+                      {item.hasActiveDispute && (
+                        <p className="mt-1 text-xs font-medium text-amber-700">
+                          Active dispute — routine contact paused
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4">
+                      <span
+                        className={`text-sm font-semibold ${
+                          item.status === "missed" || item.overdue
+                            ? "text-red-700"
+                            : "text-amber-700"
+                        }`}
+                      >
+                        {item.status === "missed"
+                          ? "Recorded as missed"
+                          : item.overdue
+                            ? "Promise date passed — verify outcome"
+                            : "Due today"}
+                      </span>
+                      <Link
+                        href={`/dashboard/follow-ups/${item.caseId}`}
+                        className="rounded-lg border border-teal-200 px-4 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                      >
+                        Review case
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+              {paymentPromiseQueue.length > 50 && (
+                <p className="px-6 py-4 text-sm text-slate-500">
+                  Showing the first 50 of {paymentPromiseQueue.length} promises.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-100 px-6 py-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold text-slate-900">
+                Payment promises requiring review
+              </h2>
+              <span className="rounded-full bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-800">
+                {paymentPromiseQueue.length} to review
+              </span>
+            </div>
+            <p className="mt-1 text-sm text-slate-500">
+              Overdue promises, promises due today, and commitments recorded as missed.
+              Verify payment before recording an outcome.
+            </p>
+          </div>
+
+          {paymentPromiseQueue.length === 0 ? (
+            <p className="px-6 py-8 text-sm text-slate-500">
+              No payment promises currently require review.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {paymentPromiseQueue.slice(0, 50).map((item) => {
+                const customer = Array.isArray(item.invoice.customers)
+                  ? item.invoice.customers[0]
+                  : item.invoice.customers;
+
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-4 px-6 py-4"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {customer?.name ?? "Unknown customer"}
+                      </p>
+                      <p className="mt-1 text-sm text-slate-500">
+                        Invoice {item.invoice.invoice_number} ·{" "}
+                        {formatMoney(item.amount, item.currency)}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Promised for {formatDate(item.promisedDate)}
+                      </p>
+                      {item.hasActiveDispute && (
+                        <p className="mt-1 text-xs font-medium text-amber-700">
+                          Active dispute — routine contact paused
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4">
+                      <span
+                        className={`text-sm font-semibold ${
+                          item.status === "missed" || item.overdue
+                            ? "text-red-700"
+                            : "text-amber-700"
+                        }`}
+                      >
+                        {item.status === "missed"
+                          ? "Recorded as missed"
+                          : item.overdue
+                            ? "Promise date passed — verify outcome"
+                            : "Due today"}
+                      </span>
+                      <Link
+                        href={`/dashboard/follow-ups/${item.caseId}`}
+                        className="rounded-lg border border-teal-200 px-4 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                      >
+                        Review case
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+              {paymentPromiseQueue.length > 50 && (
+                <p className="px-6 py-4 text-sm text-slate-500">
+                  Showing the first 50 of {paymentPromiseQueue.length} promises.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
 
         <section className="mt-8 rounded-2xl border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-6 py-5">
