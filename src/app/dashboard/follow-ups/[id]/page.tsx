@@ -94,6 +94,7 @@ type ActivityRecord = {
   id: string;
   activity_type: string;
   content: string;
+  created_by: string | null;
   occurred_at: string;
 };
 
@@ -307,12 +308,25 @@ async function CaseDetailContent({
   const activities = await loadAllRows<ActivityRecord>(async (from, to) =>
     await supabase
       .from("collection_activities")
-      .select("id,activity_type,content,occurred_at")
+      .select("id,activity_type,content,created_by,occurred_at")
       .eq("organization_id", organizationId)
       .eq("case_id", collectionCase.id)
       .order("occurred_at", { ascending: false })
       .order("id", { ascending: false })
       .range(from, to)
+  );
+
+  const { data: organizationMembers, error: membersError } = await supabase
+    .from("organization_members")
+    .select("user_id")
+    .eq("organization_id", organizationId);
+
+  if (membersError) {
+    throw new Error("Unable to load organization members.");
+  }
+
+  const memberIds = new Set(
+    (organizationMembers ?? []).map((member) => member.user_id)
   );
 
   const timelineEvents = [
@@ -321,6 +335,14 @@ async function CaseDetailContent({
       timestamp: activity.occurred_at,
       title: statusLabel(activity.activity_type),
       description: activity.content,
+      actor:
+        activity.created_by === null
+          ? "Not recorded"
+          : activity.created_by === user.id
+            ? "You"
+            : memberIds.has(activity.created_by)
+              ? "Team member"
+              : "Former team member",
       source: "activity" as const,
     })),
     ...deliveries.map((delivery) => ({
@@ -335,6 +357,7 @@ async function CaseDetailContent({
               ? "Email outcome unknown"
               : "Email attempt pending",
       description: `${delivery.sender_email} → ${delivery.recipient_email}`,
+      actor: "Company mailbox",
       source: "email" as const,
     })),
   ].sort((a, b) =>
@@ -864,6 +887,9 @@ async function CaseDetailContent({
                         </p>
                         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
                           {event.source === "email" ? "Gmail" : "Case activity"}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          {event.actor}
                         </span>
                       </div>
                       <span className="text-xs text-slate-500">
