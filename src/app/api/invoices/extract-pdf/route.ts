@@ -63,6 +63,9 @@ export async function POST(request: Request) {
 
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
 
+    pdfjs.GlobalWorkerOptions.workerSrc =
+      require.resolve("pdfjs-dist/legacy/build/pdf.worker.mjs");
+
     let document;
     const loadingTask = pdfjs.getDocument({
         data: bytes,
@@ -131,7 +134,7 @@ export async function POST(request: Request) {
         }
 
         if (currentLine.trim()) lines.push(currentLine.trim());
-        const text = lines.join("\\n");
+        const text = lines.join("\n");
 
         pages.push(text);
         page.cleanup();
