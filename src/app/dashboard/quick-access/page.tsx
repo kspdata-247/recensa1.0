@@ -4,6 +4,7 @@ import {
   Building2,
   FileSpreadsheet,
   Mail,
+  BookOpen,
   ClipboardList,
   Users,
   LayoutDashboard,
@@ -40,6 +41,12 @@ const links = [
     description: "Connect Gmail and manage the sending mailbox.",
     href: "/dashboard/settings/email",
     icon: Mail,
+  },
+  {
+    title: "Accounting",
+    description: "Connect QuickBooks and manage accounting synchronization.",
+    href: "/dashboard/settings/accounting",
+    icon: BookOpen,
   },
   {
     title: "Company setup",
