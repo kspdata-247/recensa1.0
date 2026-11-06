@@ -83,6 +83,9 @@ export function PdfInvoiceImport() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<keyof InvoiceFields, string>>
+  >({});
 
   async function upload(file?: File) {
     setError("");
@@ -90,6 +93,7 @@ export function PdfInvoiceImport() {
     setReady(false);
     setBalanceConfirmed(false);
     setValues(empty);
+    setFieldErrors({});
     setFilename(file?.name ?? "");
 
     if (!file) return;
@@ -124,8 +128,40 @@ export function PdfInvoiceImport() {
     setError("");
     setSuccess("");
 
+    const errors: Partial<Record<keyof InvoiceFields, string>> = {};
+
+    for (const field of fields) {
+      if (field.required && !values[field.key].trim()) {
+        errors[field.key] = field.key === "outstanding_amount"
+          ? "Enter the current unpaid balance, even if it equals the invoice total."
+          : "This field is required.";
+      }
+    }
+
+    for (const key of ["total_amount", "outstanding_amount"] as const) {
+      const value = values[key].trim();
+      if (value && !/^\d+(?:\.\d{1,2})?$/.test(value)) {
+        errors[key] = "Use a number such as 1250.00, without currency symbols or commas.";
+      }
+    }
+
+    if (!errors.total_amount && !errors.outstanding_amount) {
+      const total = Number(values.total_amount);
+      const outstanding = Number(values.outstanding_amount);
+      if (outstanding > total) {
+        errors.outstanding_amount = "Outstanding balance cannot exceed the invoice total.";
+      }
+    }
+
+    setFieldErrors(errors);
+
+    if (Object.keys(errors).length) {
+      setError("Please correct the highlighted fields.");
+      return;
+    }
+
     if (!balanceConfirmed) {
-      setError("Confirm the current outstanding balance first.");
+      setError("Confirm that you have verified the current unpaid balance.");
       return;
     }
 
@@ -209,10 +245,34 @@ export function PdfInvoiceImport() {
                   value={values[field.key]}
                   onChange={e => {
                     setValues(current => ({ ...current, [field.key]: e.target.value }));
+                    setFieldErrors(current => {
+                      const updated = { ...current };
+                      delete updated[field.key];
+                      return updated;
+                    });
                     if (field.key === "outstanding_amount") setBalanceConfirmed(false);
                   }}
-                  className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900"
+                  aria-invalid={Boolean(fieldErrors[field.key])}
+                  aria-describedby={fieldErrors[field.key] ? `pdf-error-${field.key}` : undefined}
+                  className={`mt-2 w-full rounded-lg border px-3 py-2 text-slate-900 ${
+                    fieldErrors[field.key]
+                      ? "border-rose-500 bg-rose-50"
+                      : "border-slate-300"
+                  }`}
                 />
+                {fieldErrors[field.key] && (
+                  <span
+                    id={`pdf-error-${field.key}`}
+                    className="mt-1 block text-xs text-rose-700"
+                  >
+                    {fieldErrors[field.key]}
+                  </span>
+                )}
+                {field.key === "outstanding_amount" && (
+                  <span className="mt-1 block text-xs text-slate-500">
+                    Enter the amount still unpaid. This is not automatically taken from the PDF.
+                  </span>
+                )}
               </label>
             ))}
           </div>
