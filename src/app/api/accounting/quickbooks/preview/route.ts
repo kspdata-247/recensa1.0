@@ -86,12 +86,46 @@ export async function GET() {
       "Invoice"
     );
 
+    const invoiceNumbers = invoices
+      .map((invoice) => invoice.DocNumber?.trim())
+      .filter((value): value is string => Boolean(value));
+
+    const diagnostics = {
+      missingCurrency: invoices.filter(
+        (invoice) => !invoice.CurrencyRef?.value
+      ).length,
+      missingInvoiceNumber: invoices.filter(
+        (invoice) => !invoice.DocNumber?.trim()
+      ).length,
+      missingDueDate: invoices.filter(
+        (invoice) => !invoice.DueDate
+      ).length,
+      missingCustomerReference: invoices.filter(
+        (invoice) => !invoice.CustomerRef?.value
+      ).length,
+      missingTotal: invoices.filter(
+        (invoice) => invoice.TotalAmt == null
+      ).length,
+      missingBalance: invoices.filter(
+        (invoice) => invoice.Balance == null
+      ).length,
+      duplicateInvoiceNumbers:
+        invoiceNumbers.length - new Set(invoiceNumbers).size,
+      zeroTotal: invoices.filter(
+        (invoice) => invoice.TotalAmt === 0
+      ).length,
+      zeroBalance: invoices.filter(
+        (invoice) => invoice.Balance === 0
+      ).length,
+    };
+
     return NextResponse.json(
       {
         connected: true,
         customers: customers.length,
         invoices: invoices.length,
         imported: false,
+        diagnostics,
       },
       {
         headers: { "Cache-Control": "no-store" },
