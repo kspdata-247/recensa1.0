@@ -117,6 +117,23 @@ export async function GET() {
       zeroBalance: invoices.filter(
         (invoice) => invoice.Balance === 0
       ).length,
+      zeroBalanceWithPositiveTotal: invoices.filter(
+        (invoice) => invoice.Balance === 0 && (invoice.TotalAmt ?? 0) > 0
+      ).length,
+      negativeAmounts: invoices.filter(
+        (invoice) => (invoice.TotalAmt ?? 0) < 0 ||
+          (invoice.Balance ?? 0) < 0
+      ).length,
+      balanceExceedsTotal: invoices.filter(
+        (invoice) => (invoice.Balance ?? 0) > (invoice.TotalAmt ?? 0)
+      ).length,
+      voidIndicators: invoices.filter((invoice) => {
+        const record = invoice as unknown as Record<string, unknown>;
+        return record.Voided === true ||
+          record.voided === true ||
+          record.status === "void" ||
+          record.status === "Voided";
+      }).length,
     };
 
     return NextResponse.json(
