@@ -11,6 +11,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { SyncButton } from "./sync-button";
 
 type AccountingConnection = {
   id: string;
@@ -169,6 +170,10 @@ async function AccountingContent() {
                     ).toLocaleString("en-US", { timeZone: "UTC" })} UTC`
                   : "No synchronization completed yet"}
               </div>
+
+              {canManage && activeConnection.status === "connected" && (
+                <SyncButton />
+              )}
             </div>
           )}
         </section>
@@ -178,9 +183,9 @@ async function AccountingContent() {
           <div>
             <p className="text-sm font-semibold">Your data stays under your control</p>
             <p className="mt-1 text-sm text-slate-500">
-              QuickBooks access is read-only. Invoice synchronization is not
-              active yet. Connecting your accounting software will not send
-              reminders or contact customers.
+              Recensa reads customer and invoice information from QuickBooks.
+              Synchronization runs when you select Sync now. It does not
+              send payment reminders or contact customers.
             </p>
           </div>
         </div>
