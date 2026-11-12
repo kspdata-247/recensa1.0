@@ -367,7 +367,7 @@ async function CustomerContent({ id }: { id: string }) {
         </section>
 
         <p className="mt-5 text-xs text-slate-400">
-          Showing up to 1,000 invoices for this customer.
+          Showing {invoices.length} invoices for this customer.
         </p>
       </div>
     </main>
