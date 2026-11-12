@@ -4,6 +4,8 @@ import { connection } from "next/server";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Mail, Phone } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { loadAllRows } from "@/lib/supabase/load-all-rows";
+import { startCollectionCase } from "@/app/dashboard/follow-ups/actions";
 import { updateCustomerContact } from "./contact-actions";
 
 type PageProps = {
@@ -80,19 +82,33 @@ async function CustomerContent({ id }: { id: string }) {
   if (customerError) throw new Error("Unable to load customer.");
   if (!customer) notFound();
 
-  const { data, error: invoiceError } = await supabase
-    .from("invoices")
-    .select(
-      "id,invoice_number,currency,total_amount,outstanding_amount,issue_date,due_date,status"
-    )
-    .eq("organization_id", organizationId)
-    .eq("customer_id", customer.id)
-    .order("due_date", { ascending: true })
-    .limit(1000);
+  const [invoices, cases] = await Promise.all([
+    loadAllRows<Invoice>(async (from, to) =>
+      await supabase
+        .from("invoices")
+        .select(
+          "id,invoice_number,currency,total_amount,outstanding_amount,issue_date,due_date,status"
+        )
+        .eq("organization_id", organizationId)
+        .eq("customer_id", customer.id)
+        .order("due_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
+    loadAllRows<{ id: string; invoice_id: string }>(async (from, to) =>
+      await supabase
+        .from("collection_cases")
+        .select("id,invoice_id")
+        .eq("organization_id", organizationId)
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
+  ]);
 
-  if (invoiceError) throw new Error("Unable to load invoices.");
+  const caseByInvoice = new Map(
+    cases.map((item) => [item.invoice_id, item.id])
+  );
 
-  const invoices = (data ?? []) as Invoice[];
   const today = new Date().toISOString().slice(0, 10);
 
   const balances = new Map<
@@ -271,6 +287,7 @@ async function CustomerContent({ id }: { id: string }) {
                     <th className="px-6 py-4">Total</th>
                     <th className="px-6 py-4">Outstanding</th>
                     <th className="px-6 py-4">Status</th>
+                    <th className="px-6 py-4 text-right">Collection action</th>
                   </tr>
                 </thead>
 
@@ -281,6 +298,8 @@ async function CustomerContent({ id }: { id: string }) {
                       invoice.status !== "void" &&
                       amount > BigInt(0) &&
                       invoice.due_date < today;
+
+                    const caseId = caseByInvoice.get(invoice.id);
 
                     const label =
                       invoice.status === "void"
@@ -311,6 +330,32 @@ async function CustomerContent({ id }: { id: string }) {
                           }`}
                         >
                           {label}
+                        </td>
+                        <td className="px-6 py-4 text-right">
+                          {caseId ? (
+                            <Link
+                              href={`/dashboard/follow-ups/${caseId}`}
+                              className="font-semibold text-teal-700 hover:text-teal-900"
+                            >
+                              View case
+                            </Link>
+                          ) : overdue && canManage ? (
+                            <form action={startCollectionCase}>
+                              <input
+                                type="hidden"
+                                name="invoice_id"
+                                value={invoice.id}
+                              />
+                              <button
+                                type="submit"
+                                className="font-semibold text-teal-700 hover:text-teal-900"
+                              >
+                                Start collection
+                              </button>
+                            </form>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
                         </td>
                       </tr>
                     );
