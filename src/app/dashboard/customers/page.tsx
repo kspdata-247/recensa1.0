@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { ArrowLeft, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { loadAllRows } from "@/lib/supabase/load-all-rows";
 
 type Customer = {
   id: string;
@@ -51,41 +52,48 @@ async function CustomersContent() {
   if (membershipError) throw new Error("Unable to load workspace.");
   if (!membership) redirect("/onboarding");
 
-  const [customersResult, invoicesResult] = await Promise.all([
-    supabase
-      .from("customers")
-      .select("id,name,email")
-      .eq("organization_id", membership.organization_id)
-      .order("name")
-      .limit(1000),
+  const organizationId = membership.organization_id;
 
-    supabase
-      .from("invoices")
-      .select("customer_id,currency,outstanding_amount,due_date,status")
-      .eq("organization_id", membership.organization_id)
-      .neq("status", "void")
-      .gt("outstanding_amount", 0)
-      .limit(1000),
+  const [customers, invoices] = await Promise.all([
+    loadAllRows<Customer>(async (from, to) =>
+      await supabase
+        .from("customers")
+        .select("id,name,email")
+        .eq("organization_id", organizationId)
+        .order("id")
+        .range(from, to)
+    ),
+    loadAllRows<Invoice>(async (from, to) =>
+      await supabase
+        .from("invoices")
+        .select("customer_id,currency,outstanding_amount,due_date,status")
+        .eq("organization_id", organizationId)
+        .neq("status", "void")
+        .gt("outstanding_amount", 0)
+        .order("id")
+        .range(from, to)
+    ),
   ]);
 
-  if (customersResult.error || invoicesResult.error) {
-    throw new Error("Unable to load customer accounts.");
+  const today = new Date().toISOString().slice(0, 10);
+  const todayUtc = Date.parse(`${today}T00:00:00Z`);
+
+  const invoicesByCustomer = new Map<string, Invoice[]>();
+
+  for (const invoice of invoices) {
+    const existing = invoicesByCustomer.get(invoice.customer_id) ?? [];
+    existing.push(invoice);
+    invoicesByCustomer.set(invoice.customer_id, existing);
   }
 
-  const customers = (customersResult.data ?? []) as Customer[];
-  const invoices = (invoicesResult.data ?? []) as Invoice[];
-  const today = new Date().toISOString().slice(0, 10);
-
   const accounts = customers.map((customer) => {
-    const customerInvoices = invoices.filter(
-      (invoice) => invoice.customer_id === customer.id
-    );
-
+    const customerInvoices = invoicesByCustomer.get(customer.id) ?? [];
     const overdue = customerInvoices.filter(
       (invoice) => invoice.due_date < today
     );
 
     const balances = new Map<string, number>();
+    const overdueBalances = new Map<string, number>();
 
     for (const invoice of customerInvoices) {
       balances.set(
@@ -95,22 +103,46 @@ async function CustomersContent() {
       );
     }
 
+    for (const invoice of overdue) {
+      overdueBalances.set(
+        invoice.currency,
+        (overdueBalances.get(invoice.currency) ?? 0) +
+          Number(invoice.outstanding_amount)
+      );
+    }
+
+    const oldestOverdueDate = overdue.reduce<string | null>(
+      (oldest, invoice) =>
+        oldest === null || invoice.due_date < oldest
+          ? invoice.due_date
+          : oldest,
+      null
+    );
+
+    const oldestOverdueDays = oldestOverdueDate
+      ? Math.floor(
+          (todayUtc - Date.parse(`${oldestOverdueDate}T00:00:00Z`)) /
+            86400000
+        )
+      : 0;
+
     return {
       ...customer,
       invoiceCount: customerInvoices.length,
       overdueCount: overdue.length,
-      balances: [...balances.entries()],
-      hasOverdue: overdue.length > 0,
+      balances: [...balances.entries()].sort(([a], [b]) => a.localeCompare(b)),
+      overdueBalances: [...overdueBalances.entries()].sort(
+        ([a], [b]) => a.localeCompare(b)
+      ),
+      oldestOverdueDays,
     };
   });
 
-  accounts.sort((a, b) => {
-    if (a.hasOverdue !== b.hasOverdue) return a.hasOverdue ? -1 : 1;
-    if (a.invoiceCount !== b.invoiceCount) {
-      return b.invoiceCount - a.invoiceCount;
-    }
-    return a.name.localeCompare(b.name);
-  });
+  accounts.sort((a, b) =>
+    b.oldestOverdueDays - a.oldestOverdueDays ||
+    b.overdueCount - a.overdueCount ||
+    a.name.localeCompare(b.name)
+  );
 
   return (
     <main className="min-h-screen bg-slate-50">
@@ -186,6 +218,7 @@ async function CustomersContent() {
                     <th className="px-6 py-4">Customer</th>
                     <th className="px-6 py-4">Outstanding invoices</th>
                     <th className="px-6 py-4">Overdue</th>
+                    <th className="px-6 py-4 text-right">Overdue balance</th>
                     <th className="px-6 py-4 text-right">Outstanding balance</th>
                   </tr>
                 </thead>
@@ -212,10 +245,22 @@ async function CustomersContent() {
                       <td className="px-6 py-4">
                         {customer.overdueCount > 0 ? (
                           <span className="font-medium text-rose-700">
-                            {customer.overdueCount} overdue
+                            {customer.overdueCount} overdue<span className="mt-1 block text-xs font-normal text-rose-600">Oldest: {customer.oldestOverdueDays} days</span>
                           </span>
                         ) : (
                           <span className="text-slate-500">None</span>
+                        )}
+                      </td>
+
+                      <td className="px-6 py-4 text-right">
+                        {customer.overdueBalances.length > 0 ? (
+                          customer.overdueBalances.map(([currency, amount]) => (
+                            <p key={currency} className="font-medium text-rose-700">
+                              {money(amount, currency)}
+                            </p>
+                          ))
+                        ) : (
+                          <span className="text-slate-400">None</span>
                         )}
                       </td>
 
@@ -242,7 +287,7 @@ async function CustomersContent() {
         </div>
 
         <p className="mt-5 text-xs text-slate-400">
-          Showing up to 1,000 customers and 1,000 outstanding invoices.
+          Customers are prioritized by oldest overdue invoice, then overdue invoice count.
         </p>
       </div>
     </main>
