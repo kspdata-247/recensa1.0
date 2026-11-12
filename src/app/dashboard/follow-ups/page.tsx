@@ -243,6 +243,30 @@ async function FollowUpsContent({
 
   const overdueInvoices = invoices as Invoice[];
 
+  const overdueBalances = new Map<string, number>();
+  for (const invoice of overdueInvoices) {
+    const currency = invoice.currency;
+    overdueBalances.set(
+      currency,
+      (overdueBalances.get(currency) ?? 0) +
+        Number(invoice.outstanding_amount)
+    );
+  }
+
+  const overdueBalanceSummary = [...overdueBalances.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, amount]) => formatMoney(amount, currency));
+
+  const daysOverdue = (dueDate: string) =>
+    Math.max(
+      0,
+      Math.round(
+        (Date.parse(`${today}T00:00:00Z`) -
+          Date.parse(`${dueDate}T00:00:00Z`)) /
+          86_400_000
+      )
+    );
+
   const caseById = new Map(
     (cases as CollectionCase[]).map((item) => [item.id, item])
   );
@@ -426,7 +450,11 @@ async function FollowUpsContent({
       a.priority - b.priority ||
       (a.scheduledAt ?? a.invoice.due_date).localeCompare(
         b.scheduledAt ?? b.invoice.due_date
-      )
+      ) ||
+      a.invoice.currency.localeCompare(b.invoice.currency) ||
+      Number(b.invoice.outstanding_amount) -
+        Number(a.invoice.outstanding_amount) ||
+      a.invoice.id.localeCompare(b.invoice.id)
   );
 
   upcomingItems.sort((a, b) =>
@@ -516,7 +544,32 @@ async function FollowUpsContent({
           </Link>
         </div>
 
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
+          <p className="text-sm font-medium text-slate-500">
+            Total overdue balance
+          </p>
+          <div className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
+            {overdueBalanceSummary.length ? (
+              overdueBalanceSummary.map((amount) => (
+                <p
+                  key={amount}
+                  className="text-2xl font-semibold tabular-nums text-slate-900"
+                >
+                  {amount}
+                </p>
+              ))
+            ) : (
+              <p className="text-2xl font-semibold text-slate-900">
+                No overdue balances
+              </p>
+            )}
+          </div>
+          <p className="mt-2 text-xs text-slate-500">
+            Outstanding balances on overdue invoices. Currencies are shown separately.
+          </p>
+        </section>
+
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
             ["Overdue invoices", overdueInvoices.length],
             ["Not yet in workflow", withoutCase],
@@ -785,6 +838,9 @@ async function FollowUpsContent({
                           item.invoice.currency
                         )}
                       </p>
+                      <p className="mt-1 text-xs font-medium text-amber-700">
+                        {daysOverdue(item.invoice.due_date)} days overdue
+                      </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-4">
@@ -1007,6 +1063,9 @@ async function FollowUpsContent({
                         </td>
                         <td className="px-6 py-4 text-slate-600">
                           {formatDate(invoice.due_date)}
+                          <p className="mt-1 text-xs font-medium text-amber-700">
+                            {daysOverdue(invoice.due_date)} days overdue
+                          </p>
                         </td>
                         <td className="px-6 py-4 text-right font-semibold tabular-nums text-slate-900">
                           {formatMoney(
