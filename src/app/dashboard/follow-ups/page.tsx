@@ -125,6 +125,7 @@ async function FollowUpsContent({
     upcoming?: string | string[];
     promises?: string | string[];
     disputes?: string | string[];
+    customer?: string | string[];
   }>;
 }) {
   await connection();
@@ -146,6 +147,15 @@ async function FollowUpsContent({
       ? parsed
       : 1;
   };
+
+  const rawCustomer = Array.isArray(params.customer)
+    ? params.customer[0]
+    : params.customer;
+  const customerId =
+    rawCustomer &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawCustomer)
+      ? rawCustomer.toLowerCase()
+      : null;
 
   const requestedActionPage = parseQueuePage(params.actions);
   const requestedUpcomingPage = parseQueuePage(params.upcoming);
@@ -241,7 +251,9 @@ async function FollowUpsContent({
     ])
   );
 
-  const overdueInvoices = invoices as Invoice[];
+  const overdueInvoices = (invoices as Invoice[]).filter(
+    (invoice) => !customerId || invoice.customer_id === customerId
+  );
 
   const overdueBalances = new Map<string, number>();
   for (const invoice of overdueInvoices) {
@@ -496,6 +508,7 @@ async function FollowUpsContent({
       disputes: disputePage,
     };
 
+    if (customerId) query.set("customer", customerId);
     if (page > 1) query.set("page", String(page));
 
     for (const [name, value] of Object.entries(pages)) {
@@ -543,6 +556,20 @@ async function FollowUpsContent({
             View customers
           </Link>
         </div>
+
+        {customerId && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 px-5 py-4">
+            <p className="text-sm font-medium text-teal-900">
+              Showing collections for one customer
+            </p>
+            <Link
+              href="/dashboard/follow-ups"
+              className="text-sm font-semibold text-teal-700 hover:text-teal-900"
+            >
+              View all customers
+            </Link>
+          </div>
+        )}
 
         <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
           <p className="text-sm font-medium text-slate-500">
@@ -896,7 +923,7 @@ async function FollowUpsContent({
         {actionTotalPages > 1 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
             <span className="text-sm text-slate-500">
-              Page {actionPage} of {actionTotalPages} · {actionItems.length} cases
+              Page {actionPage} of {actionTotalPages} · {actionItems.length} actions
             </span>
             <div className="flex gap-2">
               {actionPage > 1 && (
@@ -1140,6 +1167,7 @@ async function FollowUpsContent({
             </div>
               <InvoicePagination
                 pathname="/dashboard/follow-ups"
+                customerId={customerId ?? undefined}
                 page={currentPage}
                 totalItems={overdueInvoices.length}
               />
@@ -1164,6 +1192,7 @@ export default function FollowUpsPage({
     upcoming?: string | string[];
     promises?: string | string[];
     disputes?: string | string[];
+    customer?: string | string[];
   }>;
 }) {
 

@@ -267,10 +267,16 @@ async function CustomerContent({ id }: { id: string }) {
         </div>
 
         <section className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-          <div className="border-b border-slate-100 px-6 py-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-5">
             <h2 className="font-semibold text-slate-900">
               Invoice history
             </h2>
+            <Link
+              href={`/dashboard/follow-ups?customer=${customer.id}`}
+              className="text-sm font-semibold text-teal-700 hover:text-teal-900"
+            >
+              View collections
+            </Link>
           </div>
 
           {invoices.length === 0 ? (

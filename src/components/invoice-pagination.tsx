@@ -5,6 +5,7 @@ type Props = {
   page: number;
   totalItems: number;
   pageSize?: number;
+  customerId?: string;
 };
 
 export function InvoicePagination({
@@ -12,8 +13,15 @@ export function InvoicePagination({
   page,
   totalItems,
   pageSize = 50,
+  customerId,
 }: Props) {
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const pageUrl = (target: number) => {
+    const query = new URLSearchParams();
+    if (customerId) query.set("customer", customerId);
+    query.set("page", String(target));
+    return `${pathname}?${query.toString()}`;
+  };
 
   if (totalPages <= 1) return null;
 
@@ -31,7 +39,7 @@ export function InvoicePagination({
 
       <div className="flex items-center gap-2">
         {page > 1 ? (
-          <Link href={`${pathname}?page=${previous}`} className={linkClass}>
+          <Link href={pageUrl(previous)} className={linkClass}>
             Previous
           </Link>
         ) : (
@@ -41,7 +49,7 @@ export function InvoicePagination({
         )}
 
         {page < totalPages ? (
-          <Link href={`${pathname}?page=${next}`} className={linkClass}>
+          <Link href={pageUrl(next)} className={linkClass}>
             Next
           </Link>
         ) : (
