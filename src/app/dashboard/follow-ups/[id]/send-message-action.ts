@@ -78,6 +78,7 @@ export async function sendApprovedMessage(formData: FormData) {
 
   let gmailAttempted = false;
   let acceptedGmailMessageId: string | null = null;
+  let acceptedGmailThreadId: string | null = null;
 
   try {
     const { data: draft, error: draftError } = await admin
@@ -165,7 +166,7 @@ export async function sendApprovedMessage(formData: FormData) {
 
     gmailAttempted = true;
 
-    const gmailId = await sendGoogleMessage({
+    const gmailResult = await sendGoogleMessage({
       accessToken,
       from: delivery.sender_email,
       to: delivery.recipient_email,
@@ -173,14 +174,16 @@ export async function sendApprovedMessage(formData: FormData) {
       body: draft.body,
     });
 
-    acceptedGmailMessageId = gmailId;
+    acceptedGmailMessageId = gmailResult.messageId;
+    acceptedGmailThreadId = gmailResult.threadId;
 
     const { error: completionError } = await admin.rpc(
       "complete_collection_message_delivery",
       {
         target_delivery_id: deliveryId,
         target_status: "sent",
-        target_gmail_message_id: gmailId,
+        target_gmail_message_id: gmailResult.messageId,
+        target_gmail_thread_id: acceptedGmailThreadId,
         target_error_code: null,
       },
     );
@@ -195,7 +198,8 @@ export async function sendApprovedMessage(formData: FormData) {
         {
           target_delivery_id: deliveryId,
           target_status: "sent",
-          target_gmail_message_id: gmailId,
+          target_gmail_message_id: gmailResult.messageId,
+        target_gmail_thread_id: acceptedGmailThreadId,
           target_error_code: null,
         },
       );

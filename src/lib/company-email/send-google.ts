@@ -181,11 +181,17 @@ export async function sendGoogleMessage(params: {
     throw new Error("GMAIL_OUTCOME_UNKNOWN");
   }
 
-  const result = (await response.json()) as { id?: string };
+  const result = (await response.json()) as {
+    id?: string;
+    threadId?: string;
+  };
 
   if (!result.id) {
     throw new Error("GMAIL_OUTCOME_UNKNOWN");
   }
 
-  return result.id;
+  return {
+    messageId: result.id,
+    threadId: result.threadId ?? null,
+  };
 }
