@@ -135,7 +135,7 @@ export async function approveMessageDraft(formData: FormData) {
   }
 
   revalidatePath(`/dashboard/follow-ups/${caseId}`);
-  redirect(`/dashboard/follow-ups/${caseId}?approval=success`);
+  redirect(`/dashboard/follow-ups/${caseId}?approval=success#communication-desk`);
 }
 
 
