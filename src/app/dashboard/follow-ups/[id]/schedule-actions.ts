@@ -71,5 +71,5 @@ export async function scheduleCaseFollowUp(formData: FormData) {
   revalidatePath("/dashboard/follow-ups");
   revalidatePath(`/dashboard/follow-ups/${caseId}`);
 
-  redirect(`/dashboard/follow-ups/${caseId}`);
+  return { success: true };
 }

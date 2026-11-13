@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { scheduleCaseFollowUp } from "./schedule-actions";
 
 type Props = {
@@ -8,7 +9,22 @@ type Props = {
 };
 
 export function ScheduleFollowUpForm({ caseId }: Props) {
-  const [localDateTime, setLocalDateTime] = useState("");
+  const router = useRouter();
+  const [localDateTime, setLocalDateTime] = useState(() => {
+    const date = new Date();
+    let remaining = 5;
+
+    while (remaining > 0) {
+      date.setDate(date.getDate() + 1);
+      if (date.getDay() !== 0 && date.getDay() !== 6) {
+        remaining--;
+      }
+    }
+
+    const pad = (value: number) => String(value).padStart(2, "0");
+
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  });
   const [error, setError] = useState("");
 
   function prepareSubmission(formData: FormData) {
@@ -30,7 +46,18 @@ export function ScheduleFollowUpForm({ caseId }: Props) {
     }
 
     formData.set("scheduled_at", timestamp.toISOString());
-    return scheduleCaseFollowUp(formData);
+
+    return scheduleCaseFollowUp(formData)
+      .then(() => {
+        router.refresh();
+      })
+      .catch((error: unknown) => {
+        setError(
+          error instanceof Error
+            ? error.message
+            : "Unable to schedule follow-up."
+        );
+      });
   }
 
   return (
