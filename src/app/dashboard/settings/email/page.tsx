@@ -20,6 +20,7 @@ type EmailConnection = {
   display_name: string | null;
   status: "pending" | "connected" | "needs_attention" | "disconnected";
   connected_at: string | null;
+  gmail_read_enabled: boolean;
 };
 
 async function CompanyEmailContent() {
@@ -51,7 +52,7 @@ async function CompanyEmailContent() {
 
   const { data, error } = await supabase
     .from("company_email_connections")
-    .select("id,provider,email_address,display_name,status,connected_at")
+    .select("id,provider,email_address,display_name,status,connected_at,gmail_read_enabled")
     .eq("organization_id", organizationId)
     .order("created_at", { ascending: false });
 
@@ -110,7 +111,15 @@ async function CompanyEmailContent() {
                   Connect your existing company email account.
                 </p>
                 {provider === "google" && connectedGoogle && canManage ? (
-                  <div className="mt-5">
+                  <div className="mt-5 space-y-3">
+                    <a
+                      href={`/api/company-email/google/connect?connection_id=${encodeURIComponent(connectedGoogle.id)}`}
+                      className="block w-full rounded-xl border border-teal-700 px-4 py-2.5 text-center text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                    >
+                      {connectedGoogle.gmail_read_enabled
+                        ? "Renew Google access"
+                        : "Enable reply access"}
+                    </a>
                     <DisconnectButton
                       action={disconnectMailbox}
                       connectionId={connectedGoogle.id}
@@ -151,6 +160,13 @@ async function CompanyEmailContent() {
                     <p className="mt-1 text-xs text-slate-500">
                       {providerName(connection.provider)}
                     </p>
+                    {connection.provider === "google" && connection.status === "connected" && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Sending enabled · {connection.gmail_read_enabled
+                          ? "Reply access enabled"
+                          : "Reply access not enabled"}
+                      </p>
+                    )}
                   </div>
 
                   <span className="inline-flex items-center gap-2 text-sm font-medium text-slate-600">

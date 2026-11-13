@@ -19,6 +19,26 @@ export async function GET(request: Request) {
   let config: ReturnType<typeof googleConfig>;
   try { config = googleConfig(); }
   catch { return NextResponse.redirect(new URL("/dashboard/settings/email?error=configuration", origin)); }
+  const requestedConnectionId = new URL(request.url).searchParams.get("connection_id");
+  let expectedEmail: string | null = null;
+
+  if (requestedConnectionId) {
+    if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(requestedConnectionId))
+      return NextResponse.redirect(new URL("/dashboard/settings/email?error=connection", origin));
+
+    const { data: mailbox, error: mailboxError } = await supabase
+      .from("company_email_connections")
+      .select("email_address,provider,status")
+      .eq("id", requestedConnectionId)
+      .eq("organization_id", membership.organization_id)
+      .single();
+
+    if (mailboxError || !mailbox || mailbox.provider !== "google" || mailbox.status !== "connected")
+      return NextResponse.redirect(new URL("/dashboard/settings/email?error=connection", origin));
+
+    expectedEmail = mailbox.email_address.toLowerCase();
+  }
+
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -26,7 +46,7 @@ export async function GET(request: Request) {
   const options = { httpOnly: true, secure: true, sameSite: "lax" as const, path: "/api/company-email/google", maxAge: 600 };
   jar.set(GOOGLE_STATE_COOKIE, state, options);
   jar.set(GOOGLE_VERIFIER_COOKIE, verifier, options);
-  jar.set(GOOGLE_CONTEXT_COOKIE, JSON.stringify({ userId: user.id, organizationId: membership.organization_id }), options);
+  jar.set(GOOGLE_CONTEXT_COOKIE, JSON.stringify({ userId: user.id, organizationId: membership.organization_id, expectedEmail }), options);
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", config.clientId);
   url.searchParams.set("redirect_uri", config.redirectUri);

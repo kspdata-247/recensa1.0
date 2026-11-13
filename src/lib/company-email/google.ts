@@ -1,7 +1,17 @@
 import "server-only";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
-export const GOOGLE_SCOPE = "openid email profile https://www.googleapis.com/auth/gmail.send";
+export const GOOGLE_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+export const GOOGLE_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+export const GOOGLE_SCOPE = `openid email profile ${GOOGLE_SEND_SCOPE} ${GOOGLE_READ_SCOPE}`;
+
+export function googleGrantedPermissions(scope: string | undefined) {
+  const granted = new Set((scope ?? "").split(/\s+/).filter(Boolean));
+  return {
+    canSend: granted.has(GOOGLE_SEND_SCOPE),
+    canRead: granted.has(GOOGLE_READ_SCOPE),
+  };
+}
 export const GOOGLE_STATE_COOKIE = "recensa_google_oauth_state";
 export const GOOGLE_VERIFIER_COOKIE = "recensa_google_oauth_verifier";
 export const GOOGLE_CONTEXT_COOKIE = "recensa_google_oauth_context";
