@@ -331,10 +331,7 @@ async function FollowUpsContent({
       if (!collectionCase || collectionCase.status === "resolved") return false;
       if (!invoiceById.has(collectionCase.invoice_id)) return false;
 
-      return (
-        item.status === "missed" ||
-        (item.status === "pending" && item.promised_date <= today)
-      );
+      return item.status === "pending" && item.promised_date <= today;
     })
     .map((item) => {
       const collectionCase = caseById.get(item.case_id)!;
@@ -421,7 +418,7 @@ async function FollowUpsContent({
           label: "Follow-up overdue",
           scheduledAt,
         });
-      } else if (scheduledAt!.slice(0, 10) === today) {
+      } else if (new Date(scheduledAt!).toISOString().slice(0, 10) === today) {
         actionItems.push({
           invoice,
           collectionCase,
@@ -626,8 +623,7 @@ async function FollowUpsContent({
               </span>
             </div>
             <p className="mt-1 text-sm text-slate-500">
-              Overdue promises, promises due today, and commitments recorded as missed.
-              Verify payment before recording an outcome.
+              Pending promises due today or earlier. Verify payment before recording an outcome.
             </p>
           </div>
 
