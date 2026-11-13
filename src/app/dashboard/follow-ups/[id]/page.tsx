@@ -441,6 +441,20 @@ async function CaseDetailContent({
           </span>
         </div>
 
+        {canManage &&
+          !hasActiveDispute &&
+          !hasPendingCommitment &&
+          !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
+          invoice.status === "open" &&
+          Number(invoice.outstanding_amount) > 0 && (
+            <a
+              href="#communication-desk"
+              className="mt-5 inline-flex rounded-xl bg-teal-700 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-800"
+            >
+              Prepare payment reminder
+            </a>
+          )}
+
         <div className="mt-8 grid gap-5 md:grid-cols-3">
           <div className="rounded-2xl border border-slate-200 bg-white p-6">
             <div className="flex items-center gap-2 text-slate-500">
@@ -739,13 +753,13 @@ async function CaseDetailContent({
           )}
         </section>
 
-        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
+        <section id="communication-desk" className="mt-6 scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex items-center gap-2">
             <FileText size={19} className="text-teal-700" />
             <h2 className="text-lg font-semibold text-slate-900">Communication Desk</h2>
           </div>
           <p className="mt-2 text-sm text-slate-500">
-            Prepare and approve customer payment reminders. Messages remain internal and are not sent.
+            Prepare and approve payment reminders. Drafts are not sent automatically; sending requires a separate action.
           </p>
 
           {canManage && !hasActiveDispute && !hasPendingCommitment &&
