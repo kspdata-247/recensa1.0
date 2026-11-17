@@ -10,6 +10,8 @@ const UUID_PATTERN =
 export async function updateCustomerContact(formData: FormData) {
   const customerId = formData.get("customer_id");
   const rawName = formData.get("contact_name");
+  const rawEmail = formData.get("email");
+  const rawPhone = formData.get("phone");
 
   if (typeof customerId !== "string" || !UUID_PATTERN.test(customerId)) {
     throw new Error("Invalid customer.");
@@ -19,7 +21,22 @@ export async function updateCustomerContact(formData: FormData) {
     throw new Error("Invalid contact name.");
   }
 
+  if (typeof rawEmail !== "string" || typeof rawPhone !== "string") {
+    throw new Error("Invalid contact details.");
+  }
+
   const contactName = rawName.trim();
+  const email = rawEmail.trim().toLowerCase();
+  const phone = rawPhone.trim();
+
+  if (email.length > 254 ||
+      (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    throw new Error("Enter a valid email address.");
+  }
+
+  if (phone.length > 50) {
+    throw new Error("Phone number must be 50 characters or fewer.");
+  }
 
   if (contactName.length > 200) {
     throw new Error("Contact name must be 200 characters or fewer.");
@@ -53,7 +70,7 @@ export async function updateCustomerContact(formData: FormData) {
 
   const { data: updated, error: updateError } = await supabase
     .from("customers")
-    .update({ contact_name: contactName || null })
+    .update({ contact_name: contactName || null, email: email || null, phone: phone || null })
     .eq("id", customerId)
     .eq("organization_id", membership.organization_id)
     .select("id")

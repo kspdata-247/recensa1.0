@@ -59,16 +59,46 @@ async function gmailGet<T>(
   });
 
   if (!response.ok) {
-    throw new GmailApiError(
-      response.status,
+    const code =
       response.status === 404
         ? path === "history"
           ? "HISTORY_NOT_FOUND"
           : "GMAIL_RESOURCE_NOT_FOUND"
         : response.status === 401 || response.status === 403
           ? "GMAIL_ACCESS_DENIED"
-          : "GMAIL_REQUEST_FAILED",
-    );
+          : "GMAIL_REQUEST_FAILED";
+
+    if (response.status === 401 || response.status === 403) {
+      let reason = "unknown";
+
+      try {
+        const body = (await response.json()) as {
+          error?: {
+            status?: string;
+            errors?: Array<{ reason?: string }>;
+          };
+        };
+
+        const candidate =
+          body.error?.errors?.[0]?.reason ??
+          body.error?.status ??
+          "unknown";
+
+        if (/^[A-Za-z0-9_]{1,80}$/.test(candidate)) {
+          reason = candidate;
+        }
+      } catch {
+        // Do not expose response bodies or credentials.
+      }
+
+      console.error("Gmail API access denied", {
+        status: response.status,
+        operation: path.split("/")[0],
+        reason,
+      });
+    }
+
+    throw new GmailApiError(response.status, code);
   }
 
   return (await response.json()) as T;

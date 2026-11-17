@@ -215,6 +215,27 @@ async function CustomerContent({ id }: { id: string }) {
                   className="rounded-lg border border-slate-300 bg-white px-4 py-3 text-slate-900"
                 />
               </label>
+              <label className="flex min-w-64 flex-1 flex-col gap-2 text-sm font-medium text-slate-700">
+                Email
+                <input
+                  name="email"
+                  type="email"
+                  maxLength={254}
+                  defaultValue={customer.email ?? ""}
+                  placeholder="billing@company.com"
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-3 text-slate-900"
+                />
+              </label>
+              <label className="flex min-w-64 flex-1 flex-col gap-2 text-sm font-medium text-slate-700">
+                Phone (optional)
+                <input
+                  name="phone"
+                  type="tel"
+                  maxLength={50}
+                  defaultValue={customer.phone ?? ""}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-3 text-slate-900"
+                />
+              </label>
               <button
                 type="submit"
                 className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-800"
