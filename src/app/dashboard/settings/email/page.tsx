@@ -1,3 +1,4 @@
+import { syncGoogleReplies } from "./sync-replies-action";
 import Link from "next/link";
 import { DisconnectButton } from "./disconnect-button";
 import { disconnectMailbox } from "./actions";
@@ -23,7 +24,13 @@ type EmailConnection = {
   gmail_read_enabled: boolean;
 };
 
-async function CompanyEmailContent() {
+async function CompanyEmailContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ reply_sync?: string }>;
+}) {
+  const params = await searchParams;
+  const replySync = params.reply_sync;
   await connection();
   const supabase = await createClient();
 
@@ -64,6 +71,37 @@ async function CompanyEmailContent() {
       connection.provider === "google" &&
       connection.status === "connected"
   );
+  const { data: gmailSyncState, error: gmailSyncError } = connectedGoogle
+    ? await supabase
+        .from("gmail_reply_sync_state")
+        .select("sync_status,last_success_at,last_error_code")
+        .eq("connection_id", connectedGoogle.id)
+        .maybeSingle()
+    : { data: null, error: null };
+
+  if (gmailSyncError) {
+    throw new Error("Unable to load Gmail synchronization status.");
+  }
+
+  const syncStatusLabel =
+    gmailSyncState?.sync_status === "healthy"
+      ? "Last synchronization completed"
+      : gmailSyncState?.sync_status === "syncing"
+        ? "Synchronization in progress"
+        : gmailSyncState?.sync_status === "error"
+          ? "Synchronization failed"
+          : gmailSyncState?.sync_status === "recovery_required"
+            ? "Recovery scan required"
+            : "Not synchronized yet";
+
+  const syncFeedback: Record<string, string> = {
+    healthy: "Customer reply synchronization completed.",
+    partial: "More conversations remain. Click Sync customer replies again.",
+    not_claimed: "Synchronization is already running or unavailable.",
+    recovery_required: "Gmail history expired. Click Sync again to recover.",
+    error: "Synchronization failed. Check the error status below.",
+  };
+
   const googleReady = Boolean(process.env.GOOGLE_MAIL_CLIENT_ID && process.env.GOOGLE_MAIL_CLIENT_SECRET && process.env.GOOGLE_MAIL_REDIRECT_URI && process.env.MAIL_TOKEN_ENCRYPTION_KEY);
 
   const providerName = (provider: EmailConnection["provider"]) =>
@@ -120,6 +158,49 @@ async function CompanyEmailContent() {
                         ? "Renew Google access"
                         : "Enable reply access"}
                     </a>
+                    {connectedGoogle.gmail_read_enabled && (
+                      <form action={syncGoogleReplies}>
+                        <input
+                          type="hidden"
+                          name="connection_id"
+                          value={connectedGoogle.id}
+                        />
+                        <button
+                          type="submit"
+                          className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
+                        >
+                          Sync customer replies
+                        </button>
+                        <p className="mt-2 text-xs text-slate-500">
+                          Checks existing customer conversations.
+                          No emails are sent. Large mailboxes may
+                          require multiple syncs.
+                        </p>
+                        <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                          <p className="font-semibold text-slate-800">
+                            {syncStatusLabel}
+                          </p>
+                          {replySync && syncFeedback[replySync] && (
+                            <p className="mt-2 font-medium text-teal-800">
+                              {syncFeedback[replySync]}
+                            </p>
+                          )}
+                          {gmailSyncState?.last_success_at && (
+                            <p className="mt-1">
+                              Last successful sync:{" "}
+                              {new Date(
+                                gmailSyncState.last_success_at
+                              ).toLocaleString()}
+                            </p>
+                          )}
+                          {gmailSyncState?.last_error_code && (
+                            <p className="mt-1">
+                              Error code: {gmailSyncState.last_error_code}
+                            </p>
+                          )}
+                        </div>
+                      </form>
+                    )}
                     <DisconnectButton
                       action={disconnectMailbox}
                       connectionId={connectedGoogle.id}
@@ -204,7 +285,12 @@ async function CompanyEmailContent() {
 }
 
 
-export default function CompanyEmailPage() {
+export default function CompanyEmailPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ reply_sync?: string }>;
+}) {
+
   return (
     <Suspense
       fallback={
@@ -217,7 +303,7 @@ export default function CompanyEmailPage() {
         </main>
       }
     >
-      <CompanyEmailContent />
+      <CompanyEmailContent searchParams={searchParams} />
     </Suspense>
   );
 }

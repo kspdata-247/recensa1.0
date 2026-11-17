@@ -8,6 +8,7 @@ import {
   mailAdmin,
   sendGoogleMessage,
 } from "@/lib/company-email/send-google";
+import { runGoogleReplySync } from "@/lib/company-email/run-google-reply-sync";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -52,6 +53,27 @@ export async function sendApprovedMessage(formData: FormData) {
 
   if (!connection) {
     throw new Error("Connect a Google mailbox before sending.");
+  }
+
+  // Check incoming replies before claiming the one permitted send attempt.
+  // An incomplete or failed sync must never permit an outgoing message.
+  let syncStatus: string;
+
+  try {
+    const syncResult = await runGoogleReplySync(connection.id);
+    syncStatus = syncResult.status;
+  } catch {
+    throw new Error(
+      "Customer replies could not be checked. No message was sent. " +
+        "Try synchronizing your mailbox from Company Email settings.",
+    );
+  }
+
+  if (syncStatus !== "healthy") {
+    throw new Error(
+      "Customer reply checking is incomplete. No message was sent. " +
+        "Complete mailbox synchronization before trying again.",
+    );
   }
 
   // Obtain credentials before claiming delivery, so a refresh failure
@@ -222,6 +244,7 @@ export async function sendApprovedMessage(formData: FormData) {
         target_delivery_id: deliveryId,
         target_status: uncertain ? "unknown" : "failed",
         target_gmail_message_id: acceptedGmailMessageId,
+        target_gmail_thread_id: acceptedGmailThreadId,
         target_error_code: uncertain
           ? "outcome_unknown"
           : "preparation_failed",

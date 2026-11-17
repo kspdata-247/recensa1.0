@@ -25,6 +25,12 @@ const links = [
     icon: ClipboardList,
   },
   {
+    title: "Customer Replies",
+    description: "Review customer responses and manage replies awaiting attention.",
+    href: "/dashboard/replies",
+    icon: Mail,
+  },
+  {
     title: "Customers",
     description: "View customer accounts and outstanding balances.",
     href: "/dashboard/customers",
