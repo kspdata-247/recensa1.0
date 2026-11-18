@@ -257,6 +257,21 @@ async function CaseDetailContent({
 
   const invoice = invoiceData as InvoiceRecord;
 
+  const { data: accountingMapping, error: accountingMappingError } =
+    await supabase
+      .from("accounting_invoice_mappings")
+      .select("invoice_id")
+      .eq("organization_id", organizationId)
+      .eq("invoice_id", invoice.id)
+      .limit(1)
+      .maybeSingle();
+
+  if (accountingMappingError) {
+    throw new Error("Unable to verify invoice accounting ownership.");
+  }
+
+  const isAccountingManaged = accountingMapping !== null;
+
   const { data: invoicePaymentData, error: invoicePaymentError } = await supabase
     .from("invoice_payments")
     .select("id,amount,currency,payment_date,payment_reference,notes,recorded_at")
@@ -570,13 +585,24 @@ async function CaseDetailContent({
             invoice.status === "open" &&
             Number(invoice.outstanding_amount) > 0 &&
             !hasActiveDispute &&
-            !hasPendingCommitment && (
+            !hasPendingCommitment &&
+            (isAccountingManaged ? (
+              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                <p className="text-sm font-semibold text-slate-900">
+                  Payments managed in QuickBooks
+                </p>
+                <p className="mt-1 text-sm text-slate-600">
+                  Record payments in QuickBooks. Recensa will update the
+                  outstanding balance during the next synchronization.
+                </p>
+              </div>
+            ) : (
               <RecordInvoicePaymentForm
                 caseId={collectionCase.id}
                 currency={invoice.currency}
                 outstanding={Number(invoice.outstanding_amount)}
               />
-            )}
+            ))}
         </section>
 
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
