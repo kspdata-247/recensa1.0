@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { ArrowLeft, Mail, ExternalLink } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { reviewCustomerReply } from "./actions";
+import { ReviewForm } from "./review-form";
 
 type Reply = {
   id: string;
@@ -191,120 +191,19 @@ async function CustomerRepliesContent({
               </div>
 
               {reply.review_status === "pending" && canReview ? (
-                <form action={reviewCustomerReply} className="mt-4">
-                  <input type="hidden" name="reply_id" value={reply.id} />
-
-                  <div className="space-y-3">
-                    <div>
-                      <label
-                        htmlFor={`outcome-${reply.id}`}
-                        className="mb-1 block text-sm font-medium text-slate-700"
-                      >
-                        Review outcome
-                      </label>
-                      <select
-                        id={`outcome-${reply.id}`}
-                        name="outcome"
-                        required
-                        defaultValue=""
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                      >
-                        <option value="" disabled>
-                          Select an outcome
-                        </option>
-                        <option value="general_response">
-                          General response
-                        </option>
-                        <option value="payment_inquiry">
-                          Payment inquiry
-                        </option>
-                        <option value="payment_discussion">
-                          Payment discussion
-                        </option>
-                        <option value="dispute">
-                          Dispute
-                        </option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor={`related-${reply.id}`}
-                        className="mb-1 block text-sm font-medium text-slate-700"
-                      >
-                        Related case record
-                      </label>
-                      <select
-                        id={`related-${reply.id}`}
-                        name="related_record_id"
-                        defaultValue=""
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                      >
-                        <option value="">
-                          No related record — general response or payment inquiry
-                        </option>
-                        {commitments
-                          .filter(
-                            (item) =>
-                              item.case_id === reply.case_id &&
-                              item.created_at >= reply.received_at,
-                          )
-                          .map((item) => (
-                            <option key={item.id} value={item.id}>
-                              Payment commitment: {item.amount} {item.currency},
-                              due {item.promised_date}
-                            </option>
-                          ))}
-                        {disputes
-                          .filter(
-                            (item) =>
-                              item.case_id === reply.case_id &&
-                              item.opened_at >= reply.received_at,
-                          )
-                          .map((item) => (
-                            <option key={item.id} value={item.id}>
-                              Dispute: {item.reason.slice(0, 90)}
-                            </option>
-                          ))}
-                      </select>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Select a payment commitment for Payment discussion,
-                        or an open dispute for Dispute. Leave empty for other outcomes.
-                      </p>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor={`note-${reply.id}`}
-                        className="mb-1 block text-sm font-medium text-slate-700"
-                      >
-                        Review note
-                      </label>
-                      <textarea
-                        id={`note-${reply.id}`}
-                        name="note"
-                        required
-                        minLength={1}
-                        maxLength={5000}
-                        rows={3}
-                        placeholder="Summarize the customer's response and action taken."
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                      />
-                    </div>
-
-                    <p className="text-xs text-amber-700">
-                      Record any payment commitment or dispute in the collection
-                      case before completing this review.
-                    </p>
-
-                    <button
-                      type="submit"
-                      className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
-                    >
-                      Complete review
-                    </button>
-                  </div>
-                </form>
+                <ReviewForm
+                  replyId={reply.id}
+                  commitments={commitments.filter(
+                    (item) =>
+                      item.case_id === reply.case_id &&
+                      item.created_at >= reply.received_at,
+                  )}
+                  disputes={disputes.filter(
+                    (item) =>
+                      item.case_id === reply.case_id &&
+                      item.opened_at >= reply.received_at,
+                  )}
+                />
               ) : reply.reviewed_at ? (
                 <p className="mt-4 text-xs text-slate-500">
                   Reviewed{" "}
