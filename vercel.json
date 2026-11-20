@@ -1,0 +1,12 @@
+{
+  "crons": [
+    {
+      "path": "/api/internal/automation/sync-accounting",
+      "schedule": "10 6 * * *"
+    },
+    {
+      "path": "/api/internal/automation/sync-replies",
+      "schedule": "25 6 * * *"
+    }
+  ]
+}
