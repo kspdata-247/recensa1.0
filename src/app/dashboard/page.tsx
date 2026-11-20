@@ -403,6 +403,7 @@ async function DashboardPageContent({
             >
               Import invoices
             </Link>
+            <Link href="/dashboard/settings/communications" className="text-sm font-medium text-slate-600 hover:text-teal-700">Preferences</Link>
             <LogoutButton />
           </div>
         </div>
