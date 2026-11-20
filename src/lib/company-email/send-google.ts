@@ -112,6 +112,24 @@ export async function getGoogleAccessToken(connectionId: string) {
   });
 
   if (!response.ok) {
+    // Google's OAuth error code is safe to log; never log the response body,
+    // refresh token, client secret, or token request parameters.
+    let googleError = "unknown";
+    try {
+      const payload = (await response.json()) as { error?: unknown };
+      if (
+        typeof payload.error === "string" &&
+        /^[a-z_]{1,60}$/.test(payload.error)
+      ) {
+        googleError = payload.error;
+      }
+    } catch {
+      // A non-JSON response must not leak into logs.
+    }
+    console.error("Google OAuth refresh rejected", {
+      status: response.status,
+      googleError,
+    });
     throw new Error("Google token refresh failed.");
   }
 
