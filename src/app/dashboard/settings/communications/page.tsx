@@ -33,6 +33,13 @@ async function CommunicationSettingsContent({
     .maybeSingle();
   if (error) throw new Error("Unable to load communication preferences.");
 
+  const { data: automation, error: automationError } = await supabase
+    .from("collection_automation_settings")
+    .select("enabled,updated_at")
+    .eq("organization_id", memberships[0].organization_id)
+    .maybeSingle();
+  if (automationError) throw new Error("Unable to load automation status.");
+
   return (
     <main className="min-h-screen bg-slate-50 px-5 py-10 text-slate-900">
       <div className="mx-auto max-w-xl">
@@ -42,6 +49,18 @@ async function CommunicationSettingsContent({
           Choose how your company follows up. You can change these settings anytime.
         </p>
         {params.saved === "1" && <p role="status" className="mt-5 rounded-xl bg-teal-50 p-3 text-sm text-teal-900">Preferences saved.</p>}
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
+          <h2 className="text-lg font-semibold">Automatic follow-ups</h2>
+          <p className="mt-2 text-sm text-slate-600">
+            {automation?.enabled ? "Active" : "Not active"} — reminders are still reviewed and sent manually.
+          </p>
+          <button type="button" disabled className="mt-4 rounded-xl bg-slate-100 px-5 py-3 text-sm font-semibold text-slate-500">
+            Start automatic follow-ups
+          </button>
+          <p className="mt-2 text-xs text-slate-500">
+            Available after background payment and reply checks are verified.
+          </p>
+        </section>
         <form action={saveCommunicationPreferences} className="mt-6 space-y-6 rounded-2xl border border-slate-200 bg-white p-6">
           <fieldset disabled={!canManage}>
             <legend className="text-sm font-semibold">Tone</legend>
