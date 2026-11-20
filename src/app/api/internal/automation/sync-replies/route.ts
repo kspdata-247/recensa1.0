@@ -16,7 +16,7 @@ function authorized(request: NextRequest): boolean {
 
 // This worker only synchronizes replies. It never drafts, approves or sends email.
 // Process one mailbox per invocation to respect Gmail's 45-second sync budget.
-export async function POST(request: NextRequest) {
+async function handleSync(request: NextRequest) {
   if (!authorized(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -42,4 +42,14 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Reply synchronization failed" }, { status: 502 });
   }
+}
+
+// Vercel Cron invokes GET with Authorization: Bearer CRON_SECRET.
+// POST remains available for explicitly authorized operational testing.
+export async function GET(request: NextRequest) {
+  return handleSync(request);
+}
+
+export async function POST(request: NextRequest) {
+  return handleSync(request);
 }
