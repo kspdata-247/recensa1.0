@@ -28,32 +28,14 @@ export async function POST(request: NextRequest) {
   const admin = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data: connections, error } = await admin
-    .from("company_email_connections")
-    .select("id,organization_id")
-    .eq("provider", "google")
-    .eq("status", "connected")
-    .eq("gmail_read_enabled", true)
-    .order("connected_at", { ascending: true })
-    .limit(100);
-
-  if (error) return NextResponse.json({ error: "Mailbox lookup failed" }, { status: 503 });
-  const ids = (connections ?? []).map((item) => item.id);
-  if (ids.length === 0) return NextResponse.json({ status: "no_mailboxes" });
-
-  const { data: states, error: stateError } = await admin
-    .from("gmail_reply_sync_state")
-    .select("connection_id,last_success_at")
-    .in("connection_id", ids);
-  if (stateError) return NextResponse.json({ error: "Sync state unavailable" }, { status: 503 });
-  const lastSync = new Map((states ?? []).map((state) => [
-    state.connection_id,
-    state.last_success_at ? Date.parse(state.last_success_at) : 0,
-  ]));
-  const oldest = [...ids].sort((a, b) => (lastSync.get(a) ?? 0) - (lastSync.get(b) ?? 0))[0];
+  const { data: connectionId, error: claimError } = await admin.rpc("claim_background_sync", {
+    target_kind: "replies",
+  });
+  if (claimError) return NextResponse.json({ error: "Mailbox claim failed" }, { status: 503 });
+  if (!connectionId) return NextResponse.json({ status: "no_mailboxes_due" });
 
   try {
-    const result = await runGoogleReplySync(oldest);
+    const result = await runGoogleReplySync(connectionId);
     return NextResponse.json({ status: result.status }, {
       headers: { "Cache-Control": "no-store" },
     });
