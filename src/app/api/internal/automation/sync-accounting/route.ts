@@ -43,7 +43,7 @@ function validSnapshot(customers: QuickbooksCustomer[], invoices: QuickbooksInvo
 }
 
 // No outbound reminders. One organization per request; no broad multi-tenant writes.
-export async function POST(request: NextRequest) {
+async function handleSync(request: NextRequest) {
   if (!authorized(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -100,4 +100,14 @@ export async function POST(request: NextRequest) {
       error instanceof Error ? error.message : "unknown");
     return NextResponse.json({ error: "Accounting synchronization failed" }, { status: 502 });
   }
+}
+
+// Vercel Cron invokes GET with Authorization: Bearer CRON_SECRET.
+// POST remains available for explicitly authorized operational testing.
+export async function GET(request: NextRequest) {
+  return handleSync(request);
+}
+
+export async function POST(request: NextRequest) {
+  return handleSync(request);
 }
