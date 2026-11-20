@@ -55,16 +55,21 @@ export async function POST(request: NextRequest) {
   const admin = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data: connections, error } = await admin
+  const { data: connectionId, error: claimError } = await admin.rpc("claim_background_sync", {
+    target_kind: "accounting",
+  });
+  if (claimError) return NextResponse.json({ error: "Connection claim failed" }, { status: 503 });
+  if (!connectionId) return NextResponse.json({ status: "no_connections_due" });
+  const { data: connection, error: connectionError } = await admin
     .from("accounting_connections")
-    .select("id,external_company_id,last_sync_completed_at")
+    .select("id,external_company_id")
+    .eq("id", connectionId)
     .eq("provider", "quickbooks")
     .eq("status", "connected")
-    .order("last_sync_completed_at", { ascending: true, nullsFirst: true })
-    .limit(1);
-  if (error) return NextResponse.json({ error: "Connection lookup failed" }, { status: 503 });
-  const connection = connections?.[0];
-  if (!connection) return NextResponse.json({ status: "no_connections" });
+    .single();
+  if (connectionError || !connection) {
+    return NextResponse.json({ error: "Claimed connection unavailable" }, { status: 409 });
+  }
 
   try {
     const customers = await readQuickbooksRecords<QuickbooksCustomer>(
