@@ -3,7 +3,6 @@ import { timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { runGoogleReplySync } from "@/lib/company-email/run-google-reply-sync";
 
-export const runtime = "nodejs";
 export const maxDuration = 60;
 
 function authorized(request: NextRequest): boolean {
