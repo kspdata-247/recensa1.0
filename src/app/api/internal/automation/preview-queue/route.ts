@@ -30,8 +30,14 @@ export async function POST(request: NextRequest) {
     console.error("Automation queue refresh failed:", error.code);
     return NextResponse.json({ error: "Queue refresh failed" }, { status: 503 });
   }
+  const { data: diagnostics, error: diagnosticError } = await admin.rpc("diagnose_collection_automation_queue");
+  if (diagnosticError) {
+    console.error("Automation diagnostics failed:", diagnosticError.code);
+    return NextResponse.json({ error: "Diagnostics failed" }, { status: 503 });
+  }
   return NextResponse.json({
     status: "dry_run",
+    diagnostics: diagnostics?.[0] ?? null,
     candidates: data?.[0]?.candidates ?? 0,
     blocked: data?.[0]?.blocked ?? 0,
     sending_enabled: false,
