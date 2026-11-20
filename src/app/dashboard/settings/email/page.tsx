@@ -1,4 +1,5 @@
 import { syncGoogleReplies } from "./sync-replies-action";
+import { SyncSubmitButton } from "./sync-submit-button";
 import Link from "next/link";
 import { DisconnectButton } from "./disconnect-button";
 import { disconnectMailbox } from "./actions";
@@ -97,7 +98,7 @@ async function CompanyEmailContent({
   const syncFeedback: Record<string, string> = {
     healthy: "Customer reply synchronization completed.",
     partial: "More conversations remain. Click Sync customer replies again.",
-    not_claimed: "Synchronization is already running or unavailable.",
+    not_claimed: "Another synchronization is already running. Try again shortly.",
     recovery_required: "Gmail history expired. Click Sync again to recover.",
     error: "Synchronization failed. Check the error status below.",
   };
@@ -165,12 +166,7 @@ async function CompanyEmailContent({
                           name="connection_id"
                           value={connectedGoogle.id}
                         />
-                        <button
-                          type="submit"
-                          className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
-                        >
-                          Sync customer replies
-                        </button>
+                        <SyncSubmitButton />
                         <p className="mt-2 text-xs text-slate-500">
                           Checks existing customer conversations.
                           No emails are sent. Large mailboxes may
