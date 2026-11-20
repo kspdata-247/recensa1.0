@@ -1,0 +1,98 @@
+import { NextRequest, NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import {
+  readQuickbooksRecords,
+  type QuickbooksCustomer,
+  type QuickbooksInvoice,
+} from "@/lib/accounting/quickbooks-read";
+
+export const maxDuration = 60;
+
+function authorized(request: NextRequest) {
+  const secret = process.env.CRON_SECRET;
+  const header = request.headers.get("authorization");
+  if (!secret || !header?.startsWith("Bearer ")) return false;
+  const a = Buffer.from(header.slice(7));
+  const b = Buffer.from(secret);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// Mirrors the manual QuickBooks sync's complete-snapshot validation.
+// Never import partial, empty, duplicate, voided, or inconsistent snapshots.
+function validSnapshot(customers: QuickbooksCustomer[], invoices: QuickbooksInvoice[]) {
+  if (!customers.length || !invoices.length) return false;
+  if (customers.some(c => !c.Id?.trim())) return false;
+  if (invoices.some(i => {
+    const record = i as unknown as Record<string, unknown>;
+    const status = String(record.status ?? record.Status ?? "").toLowerCase();
+    return !i.Id?.trim() || !i.DocNumber?.trim() ||
+      !i.CustomerRef?.value?.trim() || !i.DueDate || !i.CurrencyRef?.value ||
+      i.TotalAmt == null || i.Balance == null || i.TotalAmt <= 0 ||
+      i.Balance < 0 || i.Balance > i.TotalAmt ||
+      record.Voided === true || record.voided === true ||
+      status === "void" || status === "voided";
+  })) return false;
+  const customerIds = customers.map(c => c.Id.trim());
+  const invoiceIds = invoices.map(i => i.Id.trim());
+  const numbers = invoices.map(i => i.DocNumber!.trim());
+  return new Set(customerIds).size === customerIds.length &&
+    new Set(invoiceIds).size === invoiceIds.length &&
+    new Set(numbers).size === numbers.length &&
+    invoices.every(i => customerIds.includes(i.CustomerRef!.value!.trim()));
+}
+
+// No outbound reminders. One organization per request; no broad multi-tenant writes.
+export async function POST(request: NextRequest) {
+  if (!authorized(request)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) {
+    return NextResponse.json({ error: "Worker unavailable" }, { status: 503 });
+  }
+  const admin = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: connections, error } = await admin
+    .from("accounting_connections")
+    .select("id,external_company_id,last_sync_completed_at")
+    .eq("provider", "quickbooks")
+    .eq("status", "connected")
+    .order("last_sync_completed_at", { ascending: true, nullsFirst: true })
+    .limit(1);
+  if (error) return NextResponse.json({ error: "Connection lookup failed" }, { status: 503 });
+  const connection = connections?.[0];
+  if (!connection) return NextResponse.json({ status: "no_connections" });
+
+  try {
+    const customers = await readQuickbooksRecords<QuickbooksCustomer>(
+      connection.id, connection.external_company_id, "Customer"
+    );
+    const invoices = await readQuickbooksRecords<QuickbooksInvoice>(
+      connection.id, connection.external_company_id, "Invoice"
+    );
+    if (!validSnapshot(customers, invoices)) {
+      return NextResponse.json({ error: "Accounting snapshot requires review" }, { status: 422 });
+    }
+    const { error: importError } = await admin.rpc("import_quickbooks_snapshot", {
+      target_connection_id: connection.id,
+      customer_rows: customers,
+      invoice_rows: invoices,
+    });
+    if (importError) {
+      console.error("Background QuickBooks import failed:", importError.code);
+      return NextResponse.json({ error: "Accounting reconciliation failed" }, { status: 422 });
+    }
+    return NextResponse.json({
+      status: "synchronized",
+      customers_read: customers.length,
+      invoices_read: invoices.length,
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Background QuickBooks sync failed:",
+      error instanceof Error ? error.message : "unknown");
+    return NextResponse.json({ error: "Accounting synchronization failed" }, { status: 502 });
+  }
+}
