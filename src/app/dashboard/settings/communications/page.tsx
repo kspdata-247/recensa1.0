@@ -40,6 +40,13 @@ async function CommunicationSettingsContent({
     .maybeSingle();
   if (automationError) throw new Error("Unable to load automation status.");
 
+  const { data: candidates, error: candidateError } = canManage
+    ? await supabase.rpc("preview_collection_automation_candidates", {
+        target_organization_id: memberships[0].organization_id,
+      })
+    : { data: null, error: null };
+  if (candidateError) throw new Error("Unable to preview eligible follow-ups.");
+
   return (
     <main className="min-h-screen bg-slate-50 px-5 py-10 text-slate-900">
       <div className="mx-auto max-w-xl">
@@ -60,6 +67,25 @@ async function CommunicationSettingsContent({
           <p className="mt-2 text-xs text-slate-500">
             Available after background payment and reply checks are verified.
           </p>
+          {canManage && (
+            <div className="mt-5 border-t border-slate-100 pt-4">
+              <p className="text-sm font-medium text-slate-800">
+                Preliminary follow-up candidates: {candidates?.length ?? 0}{(candidates?.length ?? 0) === 100 ? "+" : ""}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Read-only preview of overdue invoices. Final eligibility also requires recent accounting and reply checks.
+              </p>
+              {(candidates?.length ?? 0) > 0 && (
+                <div className="mt-3 max-h-56 space-y-2 overflow-y-auto">
+                  {(candidates ?? []).slice(0, 10).map((item: { case_id: string; invoice_number: string; due_date: string }) => (
+                    <Link key={item.case_id} href={`/dashboard/follow-ups/${item.case_id}`} className="block rounded-lg border border-slate-100 px-3 py-2 text-sm text-teal-700 hover:bg-slate-50">
+                      Invoice {item.invoice_number} · Due {item.due_date}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </section>
         <form action={saveCommunicationPreferences} className="mt-6 space-y-6 rounded-2xl border border-slate-200 bg-white p-6">
           <fieldset disabled={!canManage}>
