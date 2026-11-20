@@ -1,14 +1,17 @@
 import Link from "next/link";
+import { Suspense } from "react";
+import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { saveCommunicationPreferences } from "./actions";
 
-export default async function CommunicationSettings({
+async function CommunicationSettingsContent({
   searchParams,
 }: {
   searchParams: Promise<{ saved?: string }>;
 }) {
   const params = await searchParams;
+  await connection();
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
@@ -83,5 +86,21 @@ export default async function CommunicationSettings({
         </form>
       </div>
     </main>
+  );
+}
+
+export default function CommunicationSettings({
+  searchParams,
+}: {
+  searchParams: Promise<{ saved?: string }>;
+}) {
+  return (
+    <Suspense fallback={
+      <main className="min-h-screen bg-slate-50 px-5 py-10">
+        <div className="mx-auto max-w-xl text-sm text-slate-500">Loading communication preferences...</div>
+      </main>
+    }>
+      <CommunicationSettingsContent searchParams={searchParams} />
+    </Suspense>
   );
 }
