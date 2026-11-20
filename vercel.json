@@ -2,11 +2,11 @@
   "crons": [
     {
       "path": "/api/internal/automation/sync-accounting",
-      "schedule": "10 6 * * *"
+      "schedule": "*/15 * * * *"
     },
     {
       "path": "/api/internal/automation/sync-replies",
-      "schedule": "25 6 * * *"
+      "schedule": "*/5 * * * *"
     }
   ]
 }
