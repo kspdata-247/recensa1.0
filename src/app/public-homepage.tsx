@@ -35,7 +35,7 @@ export default function PublicHomepage() {
         </div>
       </section>
       <footer className="mx-auto flex max-w-5xl flex-wrap justify-between gap-4 border-t border-[#dce6dc] px-6 py-8 text-sm text-[#64766e]">
-        <span>© {new Date().getFullYear()} Recensa</span>
+        <span>© 2026 Recensa</span>
         <nav className="flex gap-6"><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><a href="mailto:recensa@googlegroups.com">Contact</a></nav>
       </footer>
     </main>
