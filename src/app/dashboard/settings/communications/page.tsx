@@ -47,6 +47,14 @@ async function CommunicationSettingsContent({
     : { data: null, error: null };
   if (candidateError) throw new Error("Unable to preview eligible follow-ups.");
 
+  const { data: readinessRows, error: readinessError } = canManage
+    ? await supabase.rpc("preview_collection_sync_readiness", {
+        target_organization_id: memberships[0].organization_id,
+      })
+    : { data: null, error: null };
+  if (readinessError) throw new Error("Unable to load synchronization readiness.");
+  const readiness = readinessRows?.[0] ?? null;
+
   return (
     <main className="min-h-screen bg-slate-50 px-5 py-10 text-slate-900">
       <div className="mx-auto max-w-xl">
@@ -67,6 +75,26 @@ async function CommunicationSettingsContent({
           <p className="mt-2 text-xs text-slate-500">
             Available after background payment and reply checks are verified.
           </p>
+          {canManage && (
+            <div className="mt-5 space-y-3 border-t border-slate-100 pt-4">
+              <p className="text-sm font-semibold text-slate-800">Connection readiness</p>
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span>QuickBooks balance check</span>
+                <Link href="/dashboard/settings/accounting" className="font-medium text-teal-700 hover:underline">
+                  {readiness?.accounting_fresh ? "Up to date" : "Needs sync"}
+                </Link>
+              </div>
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span>Gmail reply check</span>
+                <Link href="/dashboard/settings/email" className="font-medium text-teal-700 hover:underline">
+                  {readiness?.replies_fresh ? "Up to date" : "Needs sync"}
+                </Link>
+              </div>
+              <p className="text-xs text-slate-500">
+                These checks are time-limited. QuickBooks must have synced within 60 minutes and Gmail within 15 minutes. Automatic sending remains unavailable.
+              </p>
+            </div>
+          )}
           {canManage && (
             <div className="mt-5 border-t border-slate-100 pt-4">
               <p className="text-sm font-medium text-slate-800">
