@@ -109,6 +109,7 @@ export async function getGoogleAccessToken(connectionId: string) {
       grant_type: "refresh_token",
     }),
     cache: "no-store",
+    signal: AbortSignal.timeout(15000),
   });
 
   if (!response.ok) {
@@ -187,6 +188,7 @@ export async function sendGoogleMessage(params: {
         },
         body: JSON.stringify({ raw }),
         cache: "no-store",
+        signal: AbortSignal.timeout(20000),
       },
     );
   } catch {
