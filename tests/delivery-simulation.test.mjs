@@ -46,3 +46,53 @@ for (const [frequency,minimum] of [["gentle",14],["recommended",7],["persistent"
 test("multiple blockers are all reported", () => {
   assert.deepEqual(simulateDelivery({...eligible,automationEnabled:false,openDispute:true}).reasons,["automation_disabled","dispute"]);
 });
+
+const automaticEligible = {
+  ...eligible,
+  deliveryMode: "automatic",
+  messageApproved: false,
+  automaticDraftPrepared: true,
+  automaticDraftUnchanged: true,
+  exactlyOneEligibleMailbox: true,
+  pendingCustomerReply: false,
+  previousFailedAutomaticDelivery: false,
+};
+
+test("automatic delivery does not require manual approval", () => {
+  const result = simulateDelivery(automaticEligible);
+  assert.equal(result.allowed, true);
+  assert.deepEqual(result.reasons, []);
+});
+
+for (const [name, changes, expected] of [
+  ["missing automatic draft", { automaticDraftPrepared: false }, "automatic_draft_missing"],
+  ["changed automatic draft", { automaticDraftUnchanged: false }, "automatic_draft_changed"],
+  ["missing or ambiguous mailbox", { exactlyOneEligibleMailbox: false }, "mailbox_selection_ambiguous"],
+  ["pending customer reply", { pendingCustomerReply: true }, "pending_customer_reply"],
+  ["previous failed automatic delivery", { previousFailedAutomaticDelivery: true }, "previous_failed_automatic_delivery"],
+]) {
+  test(name + " blocks automatic delivery", () => {
+    const result = simulateDelivery({ ...automaticEligible, ...changes });
+    assert.equal(result.allowed, false);
+    assert.ok(result.reasons.includes(expected));
+  });
+}
+
+test("manual delivery still requires approval", () => {
+  const result = simulateDelivery({
+    ...eligible,
+    deliveryMode: "manual",
+    messageApproved: false,
+  });
+  assert.equal(result.allowed, false);
+  assert.ok(result.reasons.includes("message_not_approved"));
+});
+
+test("unknown delivery mode is rejected", () => {
+  const result = simulateDelivery({
+    ...automaticEligible,
+    deliveryMode: "unknown",
+  });
+  assert.equal(result.allowed, false);
+  assert.ok(result.reasons.includes("invalid_delivery_mode"));
+});

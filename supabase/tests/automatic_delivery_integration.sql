@@ -1,0 +1,396 @@
+BEGIN;
+
+SELECT set_config('request.jwt.claim.role', 'service_role', true);
+
+DO $test$
+DECLARE
+  v_org uuid := gen_random_uuid();
+  v_customer uuid := gen_random_uuid();
+  v_invoice uuid := gen_random_uuid();
+  v_case uuid := gen_random_uuid();
+  v_mailbox uuid := gen_random_uuid();
+  v_draft uuid;
+  v_eligible boolean;
+  v_rejected boolean := false;
+BEGIN
+  INSERT INTO public.organizations (id, name)
+  VALUES (v_org, 'Recensa Integration Test');
+
+  INSERT INTO public.customers (id, organization_id, name, email)
+  VALUES (v_customer, v_org, 'Test Customer', 'customer@example.com');
+
+  INSERT INTO public.invoices (
+    id, organization_id, customer_id, invoice_number,
+    currency, total_amount, outstanding_amount, due_date, status
+  )
+  VALUES (
+    v_invoice, v_org, v_customer, 'TEST-' || left(v_invoice::text, 8),
+    'USD', 1000, 1000, current_date - 30, 'open'
+  );
+
+  INSERT INTO public.collection_cases (
+    id, organization_id, invoice_id, status
+  )
+  VALUES (v_case, v_org, v_invoice, 'not_contacted');
+
+  INSERT INTO public.accounting_connections (
+    organization_id, external_company_id, status, last_sync_completed_at
+  )
+  VALUES (v_org, 'test-' || v_org::text, 'connected', now());
+
+  INSERT INTO public.company_email_connections (
+    id, organization_id, provider, email_address,
+    status, gmail_read_enabled
+  )
+  VALUES (
+    v_mailbox, v_org, 'google', 'sender@example.com',
+    'connected', true
+  );
+
+  INSERT INTO public.gmail_reply_sync_state (
+    connection_id, organization_id, sync_status, last_success_at
+  )
+  VALUES (v_mailbox, v_org, 'healthy', now());
+
+  INSERT INTO public.collection_automation_settings (
+    organization_id, enabled, activated_at
+  )
+  VALUES (v_org, true, now());
+
+  SELECT eligible INTO v_eligible
+  FROM public.preview_automatic_delivery_preflight(v_case);
+
+  IF v_eligible IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FAIL: Synthetic invoice did not pass preflight';
+  END IF;
+
+  v_draft := public.prepare_automatic_collection_message(v_case);
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.collection_automatic_draft_snapshots
+    WHERE draft_id = v_draft
+      AND invoice_id = v_invoice
+      AND outstanding_amount = 1000
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Draft snapshot missing or incorrect';
+  END IF;
+
+  UPDATE public.invoices
+  SET outstanding_amount = 500
+  WHERE id = v_invoice;
+
+  BEGIN
+    PERFORM public.claim_automatic_collection_message_delivery(
+      v_case, v_draft, v_mailbox
+    );
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%snapshot is stale or missing%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Changed invoice balance did not block delivery';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.collection_message_deliveries
+    WHERE draft_id = v_draft
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Delivery created despite stale snapshot';
+  END IF;
+
+  -- A pending customer reply must block both preparation and claiming.
+  INSERT INTO public.customer_email_replies (
+    organization_id, case_id, connection_id,
+    gmail_message_id, gmail_thread_id,
+    sender_email, received_at, review_status
+  )
+  VALUES (
+    v_org, v_case, v_mailbox,
+    'test-reply-' || v_case::text,
+    'test-thread-' || v_case::text,
+    'customer@example.com', now(), 'pending'
+  );
+
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.prepare_automatic_collection_message(v_case);
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%preflight failed%'
+       OR SQLERRM LIKE '%reply requires review%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Pending reply did not block preparation';
+  END IF;
+
+  -- Restore invoice snapshot before testing the reply guard on claim.
+  UPDATE public.invoices
+  SET outstanding_amount = 1000
+  WHERE id = v_invoice;
+
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.claim_automatic_collection_message_delivery(
+      v_case, v_draft, v_mailbox
+    );
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%preflight failed%'
+       OR SQLERRM LIKE '%reply awaiting review%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Pending reply did not block claim';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.collection_message_deliveries
+    WHERE draft_id = v_draft
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Delivery created while reply pending';
+  END IF;
+
+  -- Remove only the synthetic reply, within this rollback transaction.
+  DELETE FROM public.customer_email_replies
+  WHERE organization_id = v_org
+    AND case_id = v_case;
+
+  -- A second eligible Gmail mailbox must block automatic claims.
+  INSERT INTO public.company_email_connections (
+    organization_id, provider, email_address,
+    status, gmail_read_enabled
+  )
+  VALUES (
+    v_org, 'google', 'second-sender@example.com',
+    'connected', true
+  )
+  RETURNING id INTO v_mailbox;
+
+  INSERT INTO public.gmail_reply_sync_state (
+    connection_id, organization_id, sync_status, last_success_at
+  )
+  VALUES (v_mailbox, v_org, 'healthy', now());
+
+  -- Restore the invoice to its original snapshot.
+  UPDATE public.invoices
+  SET outstanding_amount = 1000
+  WHERE id = v_invoice;
+
+  -- Multiple eligible mailboxes must prevent an automatic claim.
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.claim_automatic_collection_message_delivery(
+      v_case, v_draft, v_mailbox
+    );
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%Multiple eligible Google mailboxes%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Multiple eligible Gmail mailboxes were accepted';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.collection_message_deliveries
+    WHERE draft_id = v_draft
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Delivery created with ambiguous sender';
+  END IF;
+
+  -- Resolve sender ambiguity before testing a successful claim.
+  UPDATE public.company_email_connections
+  SET status = 'disconnected'
+  WHERE id = v_mailbox;
+
+  SELECT id INTO v_mailbox
+  FROM public.company_email_connections
+  WHERE organization_id = v_org
+    AND email_address = 'sender@example.com';
+
+  -- Exactly one eligible mailbox remains.
+  PERFORM public.claim_automatic_collection_message_delivery(
+    v_case, v_draft, v_mailbox
+  );
+
+  IF (
+    SELECT count(*)
+    FROM public.collection_message_deliveries
+    WHERE draft_id = v_draft
+      AND origin = 'automatic'
+      AND status = 'sending'
+  ) <> 1 THEN
+    RAISE EXCEPTION 'FAIL: Expected exactly one successful claim';
+  END IF;
+
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.claim_automatic_collection_message_delivery(
+      v_case, v_draft, v_mailbox
+    );
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%already claimed%'
+       OR SQLERRM LIKE '%preflight failed%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Duplicate automatic delivery claim accepted';
+  END IF;
+
+  IF (
+    SELECT count(*)
+    FROM public.collection_message_deliveries
+    WHERE draft_id = v_draft
+  ) <> 1 THEN
+    RAISE EXCEPTION 'FAIL: Duplicate delivery record created';
+  END IF;
+  -- Simulate a worker interruption after claiming delivery.
+  -- The unresolved 'sending' record must block all automatic retries.
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.prepare_automatic_collection_message(v_case);
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%preflight failed%'
+       OR SQLERRM LIKE '%uncertain_delivery%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Interrupted sending allowed new preparation';
+  END IF;
+
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.claim_automatic_collection_message_delivery(
+      v_case, v_draft, v_mailbox
+    );
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%preflight failed%'
+       OR SQLERRM LIKE '%already claimed%'
+       OR SQLERRM LIKE '%uncertain_delivery%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Interrupted sending allowed another claim';
+  END IF;
+
+  IF (
+    SELECT count(*)
+    FROM public.collection_message_deliveries
+    WHERE draft_id = v_draft
+  ) <> 1 THEN
+    RAISE EXCEPTION 'FAIL: Interrupted sending created duplicate deliveries';
+  END IF;
+
+  -- Failed automatic deliveries must not be retried automatically.
+  UPDATE public.collection_message_deliveries
+  SET status = 'failed'
+  WHERE draft_id = v_draft;
+
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.prepare_automatic_collection_message(v_case);
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%Previous automatic delivery requires recovery%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Failed delivery allowed another preparation';
+  END IF;
+
+  -- An uncertain outcome must also block further automatic delivery.
+  UPDATE public.collection_message_deliveries
+  SET status = 'unknown'
+  WHERE draft_id = v_draft;
+
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.claim_automatic_collection_message_delivery(
+      v_case, v_draft, v_mailbox
+    );
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%preflight failed%'
+       OR SQLERRM LIKE '%already claimed%'
+       OR SQLERRM LIKE '%requires review%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Unknown delivery allowed another claim';
+  END IF;
+
+  -- An uncertain Gmail outcome must block preparation of a new draft.
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.prepare_automatic_collection_message(v_case);
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%preflight failed%'
+       OR SQLERRM LIKE '%requires review%'
+       OR SQLERRM LIKE '%requires recovery%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Unknown delivery allowed new preparation';
+  END IF;
+
+  IF (
+    SELECT count(*)
+    FROM public.collection_message_deliveries
+    WHERE draft_id = v_draft
+  ) <> 1 THEN
+    RAISE EXCEPTION 'FAIL: Recovery tests created duplicate deliveries';
+  END IF;
+END;
+$test$;
+
+SELECT 'PASS: Automatic delivery integration safety checks' AS test_result;
+
+ROLLBACK;

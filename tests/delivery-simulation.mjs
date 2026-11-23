@@ -16,6 +16,17 @@ export function simulateDelivery(input) {
   if (!input.repliesFresh) reasons.push("stale_replies");
   const cadenceDays = { gentle: 14, recommended: 7, persistent: 3 }[input.frequency] ?? 7;
   if (input.daysSinceLastContact !== null && (!Number.isFinite(input.daysSinceLastContact) || input.daysSinceLastContact < cadenceDays)) reasons.push("contact_too_recent");
-  if (!input.messageApproved) reasons.push("message_not_approved");
+  const deliveryMode = input.deliveryMode ?? "manual";
+  if (!["manual", "automatic"].includes(deliveryMode)) {
+    reasons.push("invalid_delivery_mode");
+  } else if (deliveryMode === "manual") {
+    if (!input.messageApproved) reasons.push("message_not_approved");
+  } else {
+    if (!input.automaticDraftPrepared) reasons.push("automatic_draft_missing");
+    if (!input.automaticDraftUnchanged) reasons.push("automatic_draft_changed");
+    if (!input.exactlyOneEligibleMailbox) reasons.push("mailbox_selection_ambiguous");
+    if (input.pendingCustomerReply) reasons.push("pending_customer_reply");
+    if (input.previousFailedAutomaticDelivery) reasons.push("previous_failed_automatic_delivery");
+  }
   return { allowed: reasons.length === 0, reasons, cadenceDays };
 }
