@@ -107,6 +107,72 @@ BEGIN
     RAISE EXCEPTION 'FAIL: Queue eligibility did not recover';
   END IF;
 
+
+
+  -- Verify fair ordering using isolated synthetic queue records.
+  CREATE TEMP TABLE fairness_test_queue (
+    case_id integer PRIMARY KEY,
+    queued_at timestamptz NOT NULL,
+    last_inspected_at timestamptz
+  ) ON COMMIT DROP;
+
+  INSERT INTO fairness_test_queue VALUES
+    (1, now() - interval '3 hours', NULL),
+    (2, now() - interval '2 hours', NULL),
+    (3, now() - interval '1 hour', NULL);
+
+  IF (
+    SELECT case_id FROM fairness_test_queue
+    ORDER BY last_inspected_at ASC NULLS FIRST,
+             queued_at ASC, case_id ASC
+    LIMIT 1
+  ) IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'Initial queue ordering failed';
+  END IF;
+
+  UPDATE fairness_test_queue
+  SET last_inspected_at = now()
+  WHERE case_id = 1;
+
+  IF (
+    SELECT case_id FROM fairness_test_queue
+    ORDER BY last_inspected_at ASC NULLS FIRST,
+             queued_at ASC, case_id ASC
+    LIMIT 1
+  ) IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'Queue rotation failed';
+  END IF;
+
+  UPDATE fairness_test_queue
+  SET last_inspected_at = now()
+  WHERE case_id = 2;
+
+  IF (
+    SELECT case_id FROM fairness_test_queue
+    ORDER BY last_inspected_at ASC NULLS FIRST,
+             queued_at ASC, case_id ASC
+    LIMIT 1
+  ) IS DISTINCT FROM 3 THEN
+    RAISE EXCEPTION 'Uninspected candidate priority failed';
+  END IF;
+
+  -- Queue refresh must preserve candidate inspection history.
+  UPDATE public.collection_automation_queue
+  SET last_inspected_at = now() - interval '10 minutes'
+  WHERE case_id = v_case;
+
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.collection_automation_queue
+    WHERE case_id = v_case
+      AND state = 'candidate'
+      AND last_inspected_at = now() - interval '10 minutes'
+  ) THEN
+    RAISE EXCEPTION 'Queue refresh lost inspection history';
+  END IF;
+
   v_draft := public.prepare_automatic_collection_message(v_case);
 
   IF NOT EXISTS (

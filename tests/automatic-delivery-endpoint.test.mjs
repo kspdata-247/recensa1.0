@@ -49,6 +49,12 @@ function fixture(options = {}) {
 
       return {
         select() { return this; },
+        update(values) {
+          calls.push("queue-inspection");
+          assert.ok(values.last_inspected_at);
+          this.isInspection = true;
+          return this;
+        },
         eq() { return this; },
         order() { return this; },
         limit() { return this; },
@@ -64,6 +70,12 @@ function fixture(options = {}) {
         },
 
         then(resolve, reject) {
+          if (this.isInspection) {
+            return Promise.resolve({
+              error: options.inspectionError ? {} : null,
+            }).then(resolve, reject);
+          }
+
           let data;
 
           if (table === "collection_automation_queue") {
@@ -123,7 +135,20 @@ function fixture(options = {}) {
     },
   };
 
+  let clockReads = 0;
+
+  class TestDate extends Date {
+    static now() {
+      clockReads += 1;
+      return options.expireAtClockRead &&
+        clockReads >= options.expireAtClockRead
+        ? 11000
+        : 0;
+    }
+  }
+
   vm.runInNewContext(compiled, {
+    Date: TestDate,
     exports,
     Buffer,
     process: {
@@ -331,4 +356,73 @@ test("multiple eligible candidates trigger only one worker", async () => {
 
   assert.equal((await f.execute()).body.result, "sent");
   assert.equal(f.workerCalls(), 1);
+});
+
+
+test("inspection tracking failure prevents delivery", async () => {
+  const f = fixture({
+    environment: "production",
+    enabled: "true",
+    inspectionError: true,
+  });
+
+  assert.equal((await f.execute()).status, 503);
+  assert.equal(f.workerCalls(), 0);
+});
+
+test("dry run records candidate inspection without sending", async () => {
+  const f = fixture();
+
+  const r = await f.execute();
+  assert.equal(r.body.result, "eligible");
+  assert.ok(f.calls.includes("queue-inspection"));
+  assert.equal(f.workerCalls(), 0);
+});
+
+test("blocked candidates are individually marked inspected", async () => {
+  const f = fixture({
+    candidates: [
+      { case_id: "case-1", organization_id: "org-1" },
+      { case_id: "case-2", organization_id: "org-2" },
+    ],
+    blockedCases: ["case-1", "case-2"],
+  });
+
+  const r = await f.execute();
+  assert.equal(r.body.result, "blocked");
+  assert.equal(
+    f.calls.filter(c => c === "queue-inspection").length,
+    2
+  );
+  assert.equal(f.workerCalls(), 0);
+});
+
+
+test("expired scan budget prevents candidate processing", async () => {
+  const f = fixture({
+    environment: "production",
+    enabled: "true",
+    expireAtClockRead: 2,
+  });
+
+  const r = await f.execute();
+  assert.equal(r.body.status, "deferred");
+  assert.equal(r.body.result, "scan_budget_exhausted");
+  assert.equal(r.body.sending_enabled, false);
+  assert.ok(!f.calls.includes("queue-inspection"));
+  assert.equal(f.workerCalls(), 0);
+});
+
+test("expired delivery deadline prevents worker invocation", async () => {
+  const f = fixture({
+    environment: "production",
+    enabled: "true",
+    expireAtClockRead: 3,
+  });
+
+  const r = await f.execute();
+  assert.equal(r.body.status, "deferred");
+  assert.equal(r.body.result, "scan_budget_exhausted");
+  assert.ok(f.calls.includes("queue-inspection"));
+  assert.equal(f.workerCalls(), 0);
 });

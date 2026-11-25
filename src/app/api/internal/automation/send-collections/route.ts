@@ -6,7 +6,11 @@ import { runAutomaticCollectionDelivery } from "@/lib/company-email/automatic-de
 
 export const maxDuration = 60;
 
+const SCAN_BUDGET_MS = 10_000;
+
 export async function POST(request: NextRequest) {
+  const scanDeadline = Date.now() + SCAN_BUDGET_MS;
+
   const secret = process.env.CRON_SECRET;
   const authorization = request.headers.get("authorization");
 
@@ -87,6 +91,10 @@ export async function POST(request: NextRequest) {
     .from("collection_automation_queue")
     .select("case_id,organization_id")
     .eq("state", "candidate")
+    .order("last_inspected_at", {
+      ascending: true,
+      nullsFirst: true,
+    })
     .order("queued_at", { ascending: true })
     .order("case_id", { ascending: true })
     .limit(20);
@@ -106,6 +114,29 @@ export async function POST(request: NextRequest) {
   const blockedReasons = new Set<string>();
 
   for (const candidate of candidates) {
+    if (Date.now() >= scanDeadline) {
+      return NextResponse.json({
+        status: "deferred",
+        result: "scan_budget_exhausted",
+        sending_enabled: false,
+      }, {
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+
+    const { error: inspectionError } = await admin
+      .from("collection_automation_queue")
+      .update({ last_inspected_at: new Date().toISOString() })
+      .eq("case_id", candidate.case_id)
+      .eq("organization_id", candidate.organization_id)
+      .eq("state", "candidate");
+
+    if (inspectionError) {
+      return NextResponse.json({
+        error: "Queue inspection tracking failed",
+      }, { status: 503 });
+    }
+
     const { data: preflight, error: preflightError } = await admin.rpc(
       "preview_automatic_delivery_preflight",
       { target_case_id: candidate.case_id }
@@ -146,6 +177,16 @@ export async function POST(request: NextRequest) {
     const sendingEnabled =
       process.env.VERCEL_ENV === "production" &&
       process.env.AUTOMATIC_COLLECTION_SENDING_ENABLED === "true";
+
+    if (Date.now() >= scanDeadline) {
+      return NextResponse.json({
+        status: "deferred",
+        result: "scan_budget_exhausted",
+        sending_enabled: false,
+      }, {
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
 
     if (sendingEnabled) {
       try {
