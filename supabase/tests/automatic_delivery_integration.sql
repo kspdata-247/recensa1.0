@@ -68,6 +68,45 @@ BEGIN
     RAISE EXCEPTION 'FAIL: Synthetic invoice did not pass preflight';
   END IF;
 
+  -- An eligible invoice must enter the automatic queue.
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.collection_automation_queue
+    WHERE case_id = v_case
+      AND organization_id = v_org
+      AND state = 'candidate'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Eligible invoice missing from queue';
+  END IF;
+
+  -- Disabling automation must remove candidate eligibility.
+  UPDATE public.collection_automation_settings
+  SET enabled = false
+  WHERE organization_id = v_org;
+
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF EXISTS (
+    SELECT 1 FROM public.collection_automation_queue
+    WHERE case_id = v_case AND state = 'candidate'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Disabled automation remained in queue';
+  END IF;
+
+  UPDATE public.collection_automation_settings
+  SET enabled = true
+  WHERE organization_id = v_org;
+
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.collection_automation_queue
+    WHERE case_id = v_case AND state = 'candidate'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Queue eligibility did not recover';
+  END IF;
+
   v_draft := public.prepare_automatic_collection_message(v_case);
 
   IF NOT EXISTS (
@@ -195,6 +234,16 @@ BEGIN
   SET outstanding_amount = 1000
   WHERE id = v_invoice;
 
+  -- Ambiguous mailbox configuration must block queue eligibility.
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF EXISTS (
+    SELECT 1 FROM public.collection_automation_queue
+    WHERE case_id = v_case AND state = 'candidate'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Ambiguous mailbox accepted into queue';
+  END IF;
+
   -- Multiple eligible mailboxes must prevent an automatic claim.
   v_rejected := false;
 
@@ -232,6 +281,18 @@ BEGIN
   WHERE organization_id = v_org
     AND email_address = 'sender@example.com';
 
+  -- Disconnecting the additional mailbox must restore eligibility.
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.collection_automation_queue
+    WHERE case_id = v_case AND state = 'candidate'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Queue did not recover after mailbox disconnection';
+  END IF;
+
+  RAISE NOTICE 'PASS: Queue eligibility and mailbox uniqueness';
+
   -- Exactly one eligible mailbox remains.
   PERFORM public.claim_automatic_collection_message_delivery(
     v_case, v_draft, v_mailbox
@@ -245,6 +306,16 @@ BEGIN
       AND status = 'sending'
   ) <> 1 THEN
     RAISE EXCEPTION 'FAIL: Expected exactly one successful claim';
+  END IF;
+
+  -- A claimed delivery must no longer be a queue candidate.
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF EXISTS (
+    SELECT 1 FROM public.collection_automation_queue
+    WHERE case_id = v_case AND state = 'candidate'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Claimed delivery remained in candidate queue';
   END IF;
 
   -- Final validation must accept the worker's own sending record.
