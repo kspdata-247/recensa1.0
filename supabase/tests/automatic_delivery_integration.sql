@@ -10,6 +10,10 @@ DECLARE
   v_case uuid := gen_random_uuid();
   v_mailbox uuid := gen_random_uuid();
   v_draft uuid;
+  v_delivery uuid;
+  v_outcome text;
+  v_message_id text;
+  v_thread_id text;
   v_eligible boolean;
   v_rejected boolean := false;
 BEGIN
@@ -501,6 +505,115 @@ BEGIN
   ) <> 1 THEN
     RAISE EXCEPTION 'FAIL: Interrupted sending created duplicate deliveries';
   END IF;
+
+  -- Exercise actual completion for every supported outcome.
+  SELECT id INTO STRICT v_delivery
+  FROM public.collection_message_deliveries
+  WHERE draft_id = v_draft;
+
+  FOREACH v_outcome IN ARRAY ARRAY['sent', 'failed', 'unknown']
+  LOOP
+    BEGIN
+      v_message_id := CASE WHEN v_outcome = 'sent'
+        THEN 'test-message-' || v_delivery::text ELSE NULL END;
+
+      v_thread_id := CASE WHEN v_outcome = 'sent'
+        THEN 'test-thread-' || v_delivery::text ELSE NULL END;
+
+      PERFORM public.complete_collection_message_delivery(
+        v_delivery,
+        v_outcome,
+        v_message_id,
+        CASE WHEN v_outcome = 'sent'
+          THEN NULL ELSE 'synthetic_test' END,
+        v_thread_id
+      );
+
+      IF NOT EXISTS (
+        SELECT 1
+        FROM public.collection_message_deliveries
+        WHERE id = v_delivery
+          AND status = v_outcome
+          AND completed_at IS NOT NULL
+          AND gmail_message_id IS NOT DISTINCT FROM v_message_id
+          AND gmail_thread_id IS NOT DISTINCT FROM v_thread_id
+          AND error_code IS NOT DISTINCT FROM
+            CASE WHEN v_outcome = 'sent'
+              THEN NULL ELSE 'synthetic_test' END
+      ) THEN
+        RAISE EXCEPTION 'FAIL: Incorrect completion for %', v_outcome;
+      END IF;
+
+      IF v_outcome = 'sent' THEN
+        IF NOT EXISTS (
+          SELECT 1 FROM public.collection_cases
+          WHERE id = v_case
+            AND status = 'awaiting_reply'
+            AND last_contact_at IS NOT NULL
+        ) THEN
+          RAISE EXCEPTION 'FAIL: Successful completion did not update case';
+        END IF;
+
+        IF NOT EXISTS (
+          SELECT 1 FROM public.collection_activities
+          WHERE organization_id = v_org
+            AND case_id = v_case
+            AND activity_type = 'status_change'
+            AND created_by IS NULL
+            AND content = 'Payment reminder sent by email to customer@example.com'
+        ) THEN
+          RAISE EXCEPTION 'FAIL: Automatic delivery activity missing';
+        END IF;
+      ELSE
+        IF NOT EXISTS (
+          SELECT 1 FROM public.collection_cases
+          WHERE id = v_case
+            AND status = 'not_contacted'
+            AND last_contact_at IS NULL
+        ) THEN
+          RAISE EXCEPTION 'FAIL: Unsuccessful delivery updated contact status';
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM public.collection_activities
+          WHERE organization_id = v_org
+            AND case_id = v_case
+            AND content LIKE 'Payment reminder sent by email to %'
+        ) THEN
+          RAISE EXCEPTION 'FAIL: Unsuccessful delivery recorded as sent';
+        END IF;
+      END IF;
+
+      -- Finalized delivery must reject another completion.
+      v_rejected := false;
+
+      BEGIN
+        PERFORM public.complete_collection_message_delivery(
+          v_delivery, 'failed', NULL, 'duplicate_completion', NULL
+        );
+      EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM LIKE '%already finalized%' THEN
+          v_rejected := true;
+        ELSE
+          RAISE;
+        END IF;
+      END;
+
+      IF NOT v_rejected THEN
+        RAISE EXCEPTION 'FAIL: Duplicate completion accepted';
+      END IF;
+
+      RAISE NOTICE 'PASS: Actual completion outcome %', v_outcome;
+
+      -- Roll back this outcome before testing the next one.
+      RAISE EXCEPTION USING
+        ERRCODE = 'P9001',
+        MESSAGE = 'Rollback synthetic completion';
+
+    EXCEPTION WHEN SQLSTATE 'P9001' THEN
+      NULL;
+    END;
+  END LOOP;
 
   -- Failed automatic deliveries must not be retried automatically.
   UPDATE public.collection_message_deliveries
