@@ -243,6 +243,192 @@ BEGIN
     RAISE EXCEPTION 'FAIL: Expected exactly one successful claim';
   END IF;
 
+  -- Final validation must accept the worker's own sending record.
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FAIL: Valid claimed delivery rejected';
+  END IF;
+
+  -- A paid invoice must invalidate the claimed delivery.
+  UPDATE public.invoices
+  SET outstanding_amount = 0, status = 'paid'
+  WHERE id = v_invoice;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Paid invoice accepted';
+  END IF;
+
+  UPDATE public.invoices
+  SET outstanding_amount = 1000, status = 'open'
+  WHERE id = v_invoice;
+
+  -- A pending customer reply must stop a claimed delivery.
+  INSERT INTO public.customer_email_replies (
+    organization_id, case_id, connection_id,
+    gmail_message_id, gmail_thread_id,
+    sender_email, received_at, review_status
+  ) VALUES (
+    v_org, v_case, v_mailbox,
+    'final-check-' || v_case::text,
+    'final-thread-' || v_case::text,
+    'customer@example.com', now(), 'pending'
+  );
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Pending reply accepted';
+  END IF;
+
+  DELETE FROM public.customer_email_replies
+  WHERE organization_id = v_org AND case_id = v_case;
+
+  -- Disabled automation must stop the claimed delivery.
+  UPDATE public.collection_automation_settings
+  SET enabled = false
+  WHERE organization_id = v_org;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Disabled automation accepted';
+  END IF;
+
+  UPDATE public.collection_automation_settings
+  SET enabled = true
+  WHERE organization_id = v_org;
+
+  -- A disconnected Gmail mailbox must stop delivery.
+  UPDATE public.company_email_connections
+  SET status = 'disconnected'
+  WHERE id = v_mailbox;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Disconnected mailbox accepted';
+  END IF;
+
+  UPDATE public.company_email_connections
+  SET status = 'connected'
+  WHERE id = v_mailbox;
+
+
+  -- Stale Gmail synchronization must block submission.
+  UPDATE public.gmail_reply_sync_state
+        SET last_success_at = now() - interval '30 minutes'
+        WHERE connection_id = v_mailbox;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Stale Gmail synchronization accepted';
+  END IF;
+
+  UPDATE public.gmail_reply_sync_state
+        SET last_success_at = now()
+        WHERE connection_id = v_mailbox;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FAIL: Validation did not recover after Stale Gmail synchronization';
+  END IF;
+
+
+  -- Stale accounting synchronization must block submission.
+  UPDATE public.accounting_connections
+        SET last_sync_completed_at = now() - interval '2 hours'
+        WHERE organization_id = v_org;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Stale accounting synchronization accepted';
+  END IF;
+
+  UPDATE public.accounting_connections
+        SET last_sync_completed_at = now()
+        WHERE organization_id = v_org;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FAIL: Validation did not recover after Stale accounting synchronization';
+  END IF;
+
+
+  -- Changed customer recipient must block submission.
+  UPDATE public.customers
+        SET email = 'changed@example.com'
+        WHERE id = v_customer;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Changed customer recipient accepted';
+  END IF;
+
+  UPDATE public.customers
+        SET email = 'customer@example.com'
+        WHERE id = v_customer;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FAIL: Validation did not recover after Changed customer recipient';
+  END IF;
+
+
+  -- Non-service roles must not have access to the validator.
+  IF has_function_privilege(
+    'authenticated',
+    'public.validate_claimed_automatic_delivery(uuid)',
+    'EXECUTE'
+  ) OR has_function_privilege(
+    'anon',
+    'public.validate_claimed_automatic_delivery(uuid)',
+    'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Unauthorized validator access';
+  END IF;
+
+  IF public.validate_claimed_automatic_delivery(
+    gen_random_uuid()
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Nonexistent delivery accepted';
+  END IF;
+
+  -- A changed invoice snapshot must also invalidate delivery.
+  UPDATE public.invoices
+  SET outstanding_amount = 900
+  WHERE id = v_invoice;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Changed invoice snapshot accepted';
+  END IF;
+
+  UPDATE public.invoices
+  SET outstanding_amount = 1000
+  WHERE id = v_invoice;
+
   v_rejected := false;
 
   BEGIN

@@ -33,6 +33,86 @@ export async function POST(request: NextRequest) {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
+  // Protected, read-only deployment diagnostic.
+  if (request.nextUrl.searchParams.get("diagnostic") === "draft_relationship") {
+    const { data, error } = await admin
+      .from("collection_message_drafts")
+      .select("id,collection_message_deliveries(id)")
+      .eq("origin", "automatic")
+      .eq("status", "draft")
+      .limit(10);
+
+    if (error || !data) {
+      return NextResponse.json({
+        status: "diagnostic_failed",
+        check: "draft_relationship",
+        error_code: error?.code ?? "query_unavailable",
+        sending_enabled: false,
+      }, {
+        status: 503,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+
+    const shapes = data.map((draft) => {
+      const relation = draft.collection_message_deliveries;
+
+      if (relation === null) return "null";
+      if (Array.isArray(relation)) return "array";
+      return typeof relation;
+    });
+
+    return NextResponse.json({
+      status: "diagnostic_passed",
+      check: "draft_relationship",
+      drafts_inspected: data.length,
+      relationship_shapes: [...new Set(shapes)],
+      sending_enabled: false,
+    }, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  }
+
+  // Protected, read-only deployment diagnostic.
+  if (request.nextUrl.searchParams.get("diagnostic") === "draft_relationship") {
+    const { data, error } = await admin
+      .from("collection_message_drafts")
+      .select("id,collection_message_deliveries(id)")
+      .eq("origin", "automatic")
+      .eq("status", "draft")
+      .limit(10);
+
+    if (error || !data) {
+      return NextResponse.json({
+        status: "diagnostic_failed",
+        check: "draft_relationship",
+        error_code: error?.code ?? "query_unavailable",
+        sending_enabled: false,
+      }, {
+        status: 503,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+
+    const shapes = data.map((draft) => {
+      const relation = draft.collection_message_deliveries;
+
+      if (relation === null) return "null";
+      if (Array.isArray(relation)) return "array";
+      return typeof relation;
+    });
+
+    return NextResponse.json({
+      status: "diagnostic_passed",
+      check: "draft_relationship",
+      drafts_inspected: data.length,
+      relationship_shapes: [...new Set(shapes)],
+      sending_enabled: false,
+    }, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  }
+
   const { error: refreshError } = await admin.rpc(
     "refresh_collection_automation_queue"
   );
