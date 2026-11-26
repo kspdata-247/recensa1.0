@@ -3,12 +3,12 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { saveCommunicationPreferences } from "./actions";
+import { saveCommunicationPreferences, pauseCollectionAutomation } from "./actions";
 
 async function CommunicationSettingsContent({
   searchParams,
 }: {
-  searchParams: Promise<{ saved?: string }>;
+  searchParams: Promise<{ saved?: string; paused?: string }>;
 }) {
   const params = await searchParams;
   await connection();
@@ -67,14 +67,33 @@ async function CommunicationSettingsContent({
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
           <h2 className="text-lg font-semibold">Automatic follow-ups</h2>
           <p className="mt-2 text-sm text-slate-600">
-            {automation?.enabled ? "Active" : "Not active"} — reminders are still reviewed and sent manually.
+            {automation?.enabled ? "Automatic follow-ups authorized" : "Automatic follow-ups are off"}. Automatic sending is not yet available.
           </p>
-          <button type="button" disabled className="mt-4 rounded-xl bg-slate-100 px-5 py-3 text-sm font-semibold text-slate-500">
-            Start automatic follow-ups
-          </button>
-          <p className="mt-2 text-xs text-slate-500">
-            Available after background payment and reply checks are verified.
-          </p>
+          {params.paused === "1" && (
+            <p role="status" className="mt-4 rounded-xl bg-teal-50 p-3 text-sm text-teal-900">
+              Automatic follow-ups paused.
+            </p>
+          )}
+
+          {canManage && (
+            automation?.enabled ? (
+              <form action={pauseCollectionAutomation} className="mt-4">
+                <button type="submit" className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                  Pause automatic follow-ups
+                </button>
+              </form>
+            ) : (
+              <div className="mt-4">
+                <button type="button" disabled className="rounded-xl bg-slate-100 px-5 py-3 text-sm font-semibold text-slate-500">
+                  Start automatic follow-ups
+                </button>
+                <p className="mt-2 text-xs text-slate-500">
+                  Automatic follow-ups will be available soon.
+                </p>
+              </div>
+            )
+          )}
+
           {canManage && (
             <div className="mt-5 space-y-3 border-t border-slate-100 pt-4">
               <p className="text-sm font-semibold text-slate-800">Connection readiness</p>
@@ -165,7 +184,7 @@ async function CommunicationSettingsContent({
 export default function CommunicationSettings({
   searchParams,
 }: {
-  searchParams: Promise<{ saved?: string }>;
+  searchParams: Promise<{ saved?: string; paused?: string }>;
 }) {
   return (
     <Suspense fallback={
