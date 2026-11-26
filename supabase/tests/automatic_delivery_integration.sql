@@ -824,6 +824,178 @@ BEGIN
   ) <> 1 THEN
     RAISE EXCEPTION 'FAIL: Recovery tests created duplicate deliveries';
   END IF;
+
+  -- Verify customer-level delivery isolation.
+  DECLARE
+    v_second_invoice uuid := gen_random_uuid();
+    v_second_case uuid := gen_random_uuid();
+    v_other_customer uuid := gen_random_uuid();
+    v_other_invoice uuid := gen_random_uuid();
+    v_other_case uuid := gen_random_uuid();
+    v_conflict_status text;
+    v_test_user uuid := gen_random_uuid();
+    v_manual_draft uuid := gen_random_uuid();
+    v_manual_delivery uuid;
+    v_manual_rejected boolean;
+    v_check record;
+  BEGIN
+    INSERT INTO public.customers (id, organization_id, name, email)
+    VALUES (v_other_customer, v_org, 'Unrelated Test Customer',
+      'unrelated@example.invalid');
+
+    INSERT INTO public.invoices (
+      id, organization_id, customer_id, invoice_number,
+      currency, total_amount, outstanding_amount, due_date, status
+    )
+    VALUES
+      (v_second_invoice, v_org, v_customer,
+       'TEST-' || v_second_invoice::text,
+       'USD', 500, 500, current_date - 30, 'open'),
+      (v_other_invoice, v_org, v_other_customer,
+       'TEST-' || v_other_invoice::text,
+       'USD', 500, 500, current_date - 30, 'open');
+
+    INSERT INTO public.collection_cases (
+      id, organization_id, invoice_id, status
+    )
+    VALUES
+      (v_second_case, v_org, v_second_invoice, 'not_contacted'),
+      (v_other_case, v_org, v_other_invoice, 'not_contacted');
+
+
+    INSERT INTO auth.users (id, email)
+    VALUES (v_test_user, v_test_user::text || '@example.invalid');
+
+    INSERT INTO public.organization_members (
+      organization_id, user_id, role
+    )
+    VALUES (v_org, v_test_user, 'owner');
+
+    INSERT INTO public.collection_message_drafts (
+      id, organization_id, case_id, subject, body,
+      status, created_by, approved_by, approved_at, origin
+    )
+    VALUES (
+      v_manual_draft, v_org, v_second_case,
+      'Synthetic reminder', 'Synthetic test message',
+      'approved', v_test_user, v_test_user, now(), 'manual'
+    );
+
+    FOREACH v_conflict_status IN ARRAY ARRAY['sending', 'unknown']
+    LOOP
+      UPDATE public.collection_message_deliveries
+      SET status = v_conflict_status
+      WHERE id = v_delivery;
+
+      SELECT * INTO v_check
+      FROM public.preview_automatic_delivery_preflight(v_second_case);
+
+      IF v_check.eligible IS DISTINCT FROM false
+        OR NOT coalesce(
+          'customer_delivery_unresolved' = ANY(v_check.reasons), false
+        )
+      THEN
+        RAISE EXCEPTION
+          'FAIL: Cross-invoice protection missing for %',
+          v_conflict_status;
+      END IF;
+
+      SELECT * INTO v_check
+      FROM public.preview_automatic_delivery_preflight(v_other_case);
+
+      IF v_check.eligible IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+          'FAIL: Unrelated customer blocked: %', v_check.reasons;
+      END IF;
+
+
+      PERFORM set_config(
+        'request.jwt.claim.sub', v_test_user::text, true
+      );
+      PERFORM set_config(
+        'request.jwt.claim.role', 'authenticated', true
+      );
+
+      v_manual_rejected := false;
+
+      BEGIN
+        PERFORM public.claim_collection_message_delivery(
+          v_org, v_second_case, v_manual_draft, v_mailbox
+        );
+      EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM LIKE '%Previous email delivery requires verification%' THEN
+          v_manual_rejected := true;
+        ELSE
+          RAISE;
+        END IF;
+      END;
+
+      IF NOT v_manual_rejected THEN
+        RAISE EXCEPTION
+          'FAIL: Manual claim accepted despite % delivery',
+          v_conflict_status;
+      END IF;
+
+      PERFORM set_config(
+        'request.jwt.claim.role', 'service_role', true
+      );
+      PERFORM set_config('request.jwt.claim.sub', '', true);
+
+      RAISE NOTICE
+        'PASS: Manual claim blocked for %', v_conflict_status;
+
+      RAISE NOTICE
+        'PASS: Customer-level isolation for %', v_conflict_status;
+    END LOOP;
+
+    -- Remove the synthetic automatic delivery conflict.
+    UPDATE public.collection_message_deliveries
+    SET status = 'failed'
+    WHERE id = v_delivery;
+
+    -- Claim an approved manual reminder.
+    PERFORM set_config(
+      'request.jwt.claim.sub', v_test_user::text, true
+    );
+    PERFORM set_config(
+      'request.jwt.claim.role', 'authenticated', true
+    );
+
+    v_manual_delivery := public.claim_collection_message_delivery(
+      v_org, v_second_case, v_manual_draft, v_mailbox
+    );
+
+    IF v_manual_delivery IS NULL THEN
+      RAISE EXCEPTION 'FAIL: Eligible manual claim rejected';
+    END IF;
+
+    PERFORM set_config(
+      'request.jwt.claim.role', 'service_role', true
+    );
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+
+    FOREACH v_conflict_status IN ARRAY ARRAY['sending', 'unknown']
+    LOOP
+      UPDATE public.collection_message_deliveries
+      SET status = v_conflict_status
+      WHERE id = v_manual_delivery;
+
+      SELECT * INTO v_check
+      FROM public.preview_automatic_delivery_preflight(v_case);
+
+      IF v_check.eligible IS DISTINCT FROM false
+        OR NOT coalesce(
+          'customer_delivery_unresolved' = ANY(v_check.reasons), false
+        )
+      THEN
+        RAISE EXCEPTION
+          'FAIL: Manual delivery did not block automatic preflight';
+      END IF;
+    END LOOP;
+
+    RAISE NOTICE 'PASS: Manual-to-automatic delivery protection';
+  END;
+
 END;
 $test$;
 
