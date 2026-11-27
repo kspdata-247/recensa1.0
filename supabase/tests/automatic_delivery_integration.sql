@@ -1004,6 +1004,256 @@ BEGIN
     RAISE EXCEPTION 'FAIL: Recovery tests created duplicate deliveries';
   END IF;
 
+
+  -- Verify audited recovery of confirmed pre-submission failures.
+  DECLARE
+    v_recovery_user uuid := gen_random_uuid();
+    v_recovery_draft uuid;
+    v_recovery_delivery uuid;
+    v_wrong_org uuid := gen_random_uuid();
+    v_denied boolean;
+    v_role text;
+  BEGIN
+    INSERT INTO auth.users (id, email)
+    VALUES (
+      v_recovery_user,
+      v_recovery_user::text || '@example.invalid'
+    );
+
+    INSERT INTO public.organization_members (
+      organization_id, user_id, role
+    )
+    VALUES (v_org, v_recovery_user, 'owner');
+
+    PERFORM set_config(
+      'request.jwt.claim.sub', v_recovery_user::text, true
+    );
+    PERFORM set_config(
+      'request.jwt.claim.role', 'authenticated', true
+    );
+
+    -- Unknown outcomes must never qualify for acknowledgement.
+    v_denied := false;
+
+    BEGIN
+      PERFORM public.acknowledge_automatic_delivery_failure(
+        v_org, v_delivery
+      );
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM = 'Delivery is not eligible for recovery' THEN
+        v_denied := true;
+      ELSE
+        RAISE;
+      END IF;
+    END;
+
+    IF NOT v_denied THEN
+      RAISE EXCEPTION 'FAIL: Unknown delivery acknowledged';
+    END IF;
+
+    PERFORM set_config(
+      'request.jwt.claim.role', 'service_role', true
+    );
+
+    UPDATE public.collection_message_deliveries
+    SET status = 'failed',
+        error_code = 'preparation_failed',
+        completed_at = now(),
+        gmail_message_id = NULL,
+        gmail_thread_id = NULL
+    WHERE id = v_delivery;
+
+    -- Unacknowledged failure must remain excluded from the queue.
+    PERFORM public.refresh_collection_automation_queue();
+
+    IF EXISTS (
+      SELECT 1
+      FROM public.collection_automation_queue
+      WHERE case_id = v_case AND state = 'candidate'
+    ) THEN
+      RAISE EXCEPTION 'FAIL: Unacknowledged failure queued';
+    END IF;
+
+    -- Ordinary members cannot acknowledge failures.
+    UPDATE public.organization_members
+    SET role = 'member'
+    WHERE organization_id = v_org
+      AND user_id = v_recovery_user;
+
+    PERFORM set_config(
+      'request.jwt.claim.role', 'authenticated', true
+    );
+
+    v_denied := false;
+
+    BEGIN
+      PERFORM public.acknowledge_automatic_delivery_failure(
+        v_org, v_delivery
+      );
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM = 'Not authorized' THEN
+        v_denied := true;
+      ELSE
+        RAISE;
+      END IF;
+    END;
+
+    IF NOT v_denied THEN
+      RAISE EXCEPTION 'FAIL: Ordinary member acknowledged failure';
+    END IF;
+
+    -- Verify cross-organization authorization.
+    v_denied := false;
+
+    BEGIN
+      PERFORM public.acknowledge_automatic_delivery_failure(
+        v_wrong_org, v_delivery
+      );
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM = 'Not authorized' THEN
+        v_denied := true;
+      ELSE
+        RAISE;
+      END IF;
+    END;
+
+    IF NOT v_denied THEN
+      RAISE EXCEPTION 'FAIL: Cross-organization acknowledgement';
+    END IF;
+
+    -- Both administrator and owner roles must be supported.
+    FOREACH v_role IN ARRAY ARRAY['admin', 'owner']
+    LOOP
+      BEGIN
+        PERFORM set_config(
+          'request.jwt.claim.role', 'service_role', true
+        );
+
+        UPDATE public.organization_members
+        SET role = v_role
+        WHERE organization_id = v_org
+          AND user_id = v_recovery_user;
+
+        PERFORM set_config(
+          'request.jwt.claim.role', 'authenticated', true
+        );
+
+        IF public.acknowledge_automatic_delivery_failure(
+          v_org, v_delivery
+        ) IS DISTINCT FROM true THEN
+          RAISE EXCEPTION 'FAIL: Authorized acknowledgement rejected';
+        END IF;
+
+        IF public.acknowledge_automatic_delivery_failure(
+          v_org, v_delivery
+        ) IS DISTINCT FROM false THEN
+          RAISE EXCEPTION 'FAIL: Duplicate acknowledgement accepted';
+        END IF;
+
+        IF NOT EXISTS (
+          SELECT 1
+          FROM public.collection_delivery_failure_acknowledgements
+          WHERE delivery_id = v_delivery
+            AND organization_id = v_org
+            AND acknowledged_by = v_recovery_user
+            AND acknowledged_at IS NOT NULL
+        ) THEN
+          RAISE EXCEPTION 'FAIL: Acknowledgement audit missing';
+        END IF;
+
+        RAISE NOTICE 'PASS: Recovery authorization for %', v_role;
+
+        -- Roll back the admin test so the owner can acknowledge.
+        IF v_role = 'admin' THEN
+          RAISE EXCEPTION USING
+            ERRCODE = 'P9002',
+            MESSAGE = 'Rollback administrator acknowledgement';
+        END IF;
+
+      EXCEPTION WHEN SQLSTATE 'P9002' THEN
+        NULL;
+      END;
+    END LOOP;
+
+    PERFORM set_config(
+      'request.jwt.claim.role', 'service_role', true
+    );
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+
+    -- Original failed delivery must remain intact.
+    IF NOT EXISTS (
+      SELECT 1
+      FROM public.collection_message_deliveries
+      WHERE id = v_delivery
+        AND draft_id = v_draft
+        AND status = 'failed'
+        AND error_code = 'preparation_failed'
+        AND gmail_message_id IS NULL
+        AND gmail_thread_id IS NULL
+    ) THEN
+      RAISE EXCEPTION 'FAIL: Original delivery was modified';
+    END IF;
+
+    PERFORM public.refresh_collection_automation_queue();
+
+    IF NOT EXISTS (
+      SELECT 1
+      FROM public.collection_automation_queue
+      WHERE case_id = v_case AND state = 'candidate'
+    ) THEN
+      RAISE EXCEPTION 'FAIL: Acknowledged failure remains blocked';
+    END IF;
+
+    v_recovery_draft :=
+      public.prepare_automatic_collection_message(v_case);
+
+    IF v_recovery_draft IS NULL
+       OR v_recovery_draft = v_draft THEN
+      RAISE EXCEPTION 'FAIL: Recovery did not create a new draft';
+    END IF;
+
+    v_recovery_delivery :=
+      public.claim_automatic_collection_message_delivery(
+        v_case, v_recovery_draft, v_mailbox
+      );
+
+    IF v_recovery_delivery IS NULL
+       OR v_recovery_delivery = v_delivery THEN
+      RAISE EXCEPTION 'FAIL: Recovery did not create a new claim';
+    END IF;
+
+    IF public.validate_claimed_automatic_delivery(
+      v_recovery_delivery
+    ) IS DISTINCT FROM true THEN
+      RAISE EXCEPTION 'FAIL: Recovered delivery failed validation';
+    END IF;
+
+    -- Acknowledgement must not bypass a subsequent payment.
+    UPDATE public.invoices
+    SET outstanding_amount = 0, status = 'paid'
+    WHERE id = (
+      SELECT invoice_id
+      FROM public.collection_cases
+      WHERE id = v_case
+    );
+
+    IF public.validate_claimed_automatic_delivery(
+      v_recovery_delivery
+    ) IS DISTINCT FROM false THEN
+      RAISE EXCEPTION 'FAIL: Recovery bypassed payment protection';
+    END IF;
+
+    RAISE NOTICE 'PASS: Complete automatic delivery recovery';
+
+    -- Restore original fixture for subsequent integration tests.
+    RAISE EXCEPTION USING
+      ERRCODE = 'P9003',
+      MESSAGE = 'Rollback synthetic recovery';
+
+  EXCEPTION WHEN SQLSTATE 'P9003' THEN
+    NULL;
+  END;
+
   -- Verify customer-level delivery isolation.
   DECLARE
     v_second_invoice uuid := gen_random_uuid();

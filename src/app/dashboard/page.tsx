@@ -189,9 +189,10 @@ async function DashboardPageContent({
     loadAllRows(async (from, to) => {
       const { data, error } = await supabase
         .from("collection_message_deliveries")
-        .select("id, case_id, status, requested_at, origin")
+        .select("id, case_id, status, requested_at, origin, collection_delivery_failure_acknowledgements!left(delivery_id)")
         .eq("organization_id", membership.organization_id)
         .or(`status.eq.unknown,and(status.eq.failed,origin.eq.automatic),and(status.eq.sending,requested_at.lt.${staleDeliveryCutoff})`)
+        .is("collection_delivery_failure_acknowledgements", null)
         .order("requested_at", { ascending: true })
         .order("id", { ascending: true })
         .range(from, to);

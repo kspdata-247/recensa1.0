@@ -1,3 +1,5 @@
+import { ResumeFollowUpsButton } from "./resume-follow-ups-button";
+import { acknowledgeDeliveryFailure } from "./acknowledge-failure-action";
 import { ApproveDraftButton } from "./approve-draft-button";
 import { DeleteDraftButton } from "./delete-draft-button";
 import { SendEmailButton } from "./send-email-button";
@@ -278,6 +280,34 @@ async function CaseDetailContent({
   }
 
   const hasUnresolvedDelivery = unresolvedDelivery !== null;
+
+  const { data: failedDelivery, error: failedDeliveryError } =
+    await supabase
+      .from("collection_message_deliveries")
+      .select("id,error_code,completed_at,gmail_message_id,gmail_thread_id,collection_delivery_failure_acknowledgements!left(delivery_id)")
+      .eq("organization_id", organizationId)
+      .eq("case_id", collectionCase.id)
+      .eq("origin", "automatic")
+      .eq("status", "failed")
+      .is("collection_delivery_failure_acknowledgements", null)
+      .order("requested_at", { ascending: true })
+      .order("id", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+  if (failedDeliveryError) {
+    throw new Error("Unable to load delivery recovery status.");
+  }
+
+  const canResumeFollowUps =
+    canManage &&
+    !hasUnresolvedDelivery &&
+    failedDelivery !== null &&
+    failedDelivery.error_code === "preparation_failed" &&
+    failedDelivery.completed_at !== null &&
+    failedDelivery.gmail_message_id === null &&
+    failedDelivery.gmail_thread_id === null;
+
 
   const canVerifyDelivery =
     canManage &&
@@ -840,6 +870,40 @@ async function CaseDetailContent({
               className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700"
             >
               {verificationMessage}
+            </div>
+          )}
+
+
+          {failedDelivery && !hasUnresolvedDelivery && (
+            <div role="alert" className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <h3 className="font-semibold text-slate-900">
+                Automatic follow-ups paused
+              </h3>
+
+              <p className="mt-2 text-sm text-slate-700">
+                {canResumeFollowUps
+                  ? "The previous reminder was not sent. Resume follow-ups to allow future reminders when eligible."
+                  : "A previous delivery failure requires review before automatic follow-ups can continue."}
+              </p>
+
+              {canResumeFollowUps && (
+                <form action={acknowledgeDeliveryFailure} className="mt-4">
+                  <input
+                    type="hidden"
+                    name="case_id"
+                    value={collectionCase.id}
+                  />
+                  <input
+                    type="hidden"
+                    name="delivery_id"
+                    value={failedDelivery.id}
+                  />
+                  <ResumeFollowUpsButton />
+                  <p className="mt-2 text-xs text-slate-600">
+                    This does not send an email immediately.
+                  </p>
+                </form>
+              )}
             </div>
           )}
 
