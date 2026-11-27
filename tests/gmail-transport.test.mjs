@@ -1,8 +1,9 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { sendGoogleMessage } from "../src/lib/company-email/gmail-transport.ts";
+import { sendGoogleMessage, deliveryMessageId } from "../src/lib/company-email/gmail-transport.ts";
 
 const params = {
+  deliveryId: "12345678-1234-4234-8234-123456789abc",
   accessToken: "test-token",
   from: "billing@example.com",
   to: "customer@example.com",
@@ -57,3 +58,72 @@ for (const [name, implementation] of [
     });
   });
 }
+
+test("delivery Message-ID is deterministic", () => {
+  const expected = "<12345678-1234-4234-8234-123456789abc@recensa.io>";
+
+  assert.equal(deliveryMessageId(params.deliveryId), expected);
+  assert.equal(deliveryMessageId(params.deliveryId), expected);
+  assert.equal(
+    deliveryMessageId(params.deliveryId.toUpperCase()),
+    expected
+  );
+});
+
+test("different deliveries have different Message-IDs", () => {
+  assert.notEqual(
+    deliveryMessageId(params.deliveryId),
+    deliveryMessageId("87654321-1234-4234-8234-123456789abc")
+  );
+});
+
+test("encoded Gmail message contains exactly one delivery Message-ID", async () => {
+  await withMockedFetch(
+    async () => new Response(JSON.stringify({
+      id: "gmail-message-123",
+      threadId: "gmail-thread-456",
+    }), { status: 200 }),
+    async (fetchMock) => {
+      await sendGoogleMessage(params);
+
+      const request = fetchMock.mock.calls[0].arguments[1];
+      const payload = JSON.parse(request.body);
+      const decoded = Buffer.from(payload.raw, "base64url").toString("utf8");
+      const headers = decoded.split("\r\n\r\n")[0];
+
+      assert.equal(
+        headers.split("\r\n").filter(
+          line => line.startsWith("Message-ID:")
+        ).length,
+        1
+      );
+
+      assert.ok(headers.includes(
+        `Message-ID: ${deliveryMessageId(params.deliveryId)}`
+      ));
+
+      assert.equal(fetchMock.mock.callCount(), 1);
+    }
+  );
+});
+
+test("invalid delivery identifiers never reach Gmail", async () => {
+  await withMockedFetch(
+    async () => { throw new Error("Unexpected Gmail request"); },
+    async (fetchMock) => {
+      for (const deliveryId of [
+        undefined,
+        "",
+        "invalid",
+        "invalid\r\nBcc: other@example.com",
+      ]) {
+        await assert.rejects(
+          sendGoogleMessage({ ...params, deliveryId }),
+          { message: "Invalid delivery identifier." }
+        );
+      }
+
+      assert.equal(fetchMock.mock.callCount(), 0);
+    }
+  );
+});

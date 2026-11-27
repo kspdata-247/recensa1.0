@@ -260,6 +260,41 @@ try {
 
   console.log("PASS: Only one invoice received a delivery claim");
 
+  const { data: unresolvedDelivery, error: unresolvedDeliveryError } =
+    await admin
+      .from("collection_message_deliveries")
+      .select("id,case_id,status,requested_at,collection_cases!inner(invoices!inner(customer_id))")
+      .eq("organization_id", org)
+      .eq("collection_cases.invoices.customer_id", customer)
+      .in("status", ["sending", "unknown"])
+      .order("requested_at", { ascending: true })
+      .order("id", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+  assert.ifError(unresolvedDeliveryError);
+  assert.ok(unresolvedDelivery);
+  assert.equal(unresolvedDelivery.id, successes[0].data);
+  assert.equal(unresolvedDelivery.status, "sending");
+
+  console.log("PASS: Customer-level delivery lookup verified");
+
+  const { data: unrelatedDelivery, error: unrelatedError } =
+    await admin
+      .from("collection_message_deliveries")
+      .select("id,case_id,status,requested_at,collection_cases!inner(invoices!inner(customer_id))")
+      .eq("organization_id", org)
+      .eq("collection_cases.invoices.customer_id", randomUUID())
+      .in("status", ["sending", "unknown"])
+      .limit(1)
+      .maybeSingle();
+
+  assert.ifError(unrelatedError);
+  assert.equal(unrelatedDelivery, null);
+
+  console.log("PASS: Unrelated customer lookup correctly excluded");
+
+
 } finally {
   await cleanup();
 }

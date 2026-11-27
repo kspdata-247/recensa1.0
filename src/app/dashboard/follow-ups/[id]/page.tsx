@@ -1,6 +1,8 @@
 import { ApproveDraftButton } from "./approve-draft-button";
 import { DeleteDraftButton } from "./delete-draft-button";
 import { SendEmailButton } from "./send-email-button";
+import { verifyPreviousDelivery } from "./verify-delivery-action";
+import { VerifyDeliveryButton } from "./verify-delivery-button";
 import GenerateReminderForm from "./generate-reminder-form";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -138,9 +140,11 @@ function statusLabel(value: string) {
 async function CaseDetailContent({
   id,
   timelinePage,
+  verification,
 }: {
   id: string;
   timelinePage: number;
+  verification?: string;
 }) {
   await connection();
 
@@ -256,6 +260,48 @@ async function CaseDetailContent({
   }
 
   const invoice = invoiceData as InvoiceRecord;
+
+  const { data: unresolvedDelivery, error: unresolvedDeliveryError } =
+    await supabase
+      .from("collection_message_deliveries")
+      .select("id,case_id,status,requested_at,collection_cases!inner(invoices!inner(customer_id))")
+      .eq("organization_id", organizationId)
+      .eq("collection_cases.invoices.customer_id", invoice.customer_id)
+      .in("status", ["sending", "unknown"])
+      .order("requested_at", { ascending: true })
+      .order("id", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+  if (unresolvedDeliveryError) {
+    throw new Error("Unable to verify customer delivery safety.");
+  }
+
+  const hasUnresolvedDelivery = unresolvedDelivery !== null;
+
+  const canVerifyDelivery =
+    canManage &&
+    unresolvedDelivery !== null &&
+    unresolvedDelivery.case_id === collectionCase.id &&
+    Date.now() - Date.parse(unresolvedDelivery.requested_at) >=
+      10 * 60 * 1000;
+
+  const verificationMessages: Record<string, string> = {
+    verified: "The previous email was verified in Gmail.",
+    already_verified: "This email is already recorded as sent.",
+    too_recent: "Please wait ten minutes after the original delivery attempt.",
+    mailbox_unavailable: "Reconnect the original mailbox with email reading enabled.",
+    unconfirmed: "The original email could not be confirmed. Further reminders remain paused.",
+    recording_failed: "Verification could not be recorded. Please try verifying again.",
+    unchanged: "The delivery status has changed. Review its current status below.",
+  };
+
+  const verificationMessage =
+    verification &&
+    Object.hasOwn(verificationMessages, verification)
+      ? verificationMessages[verification]
+      : null;
+
 
   const { data: accountingMapping, error: accountingMappingError } =
     await supabase
@@ -788,7 +834,68 @@ async function CaseDetailContent({
             Prepare and approve payment reminders. Drafts are not sent automatically; sending requires a separate action.
           </p>
 
-          {canManage && !hasActiveDispute && !hasPendingCommitment &&
+          {verificationMessage && (
+            <div
+              role="status"
+              className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700"
+            >
+              {verificationMessage}
+            </div>
+          )}
+
+          {unresolvedDelivery && (
+            <div role="alert" className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <h3 className="font-semibold text-slate-900">
+                {unresolvedDelivery.status === "unknown"
+                  ? "Email delivery needs verification"
+                  : "Email delivery pending"}
+              </h3>
+              <p className="mt-2 text-sm text-slate-700">
+                Further email reminders for this customer are paused
+                until the previous delivery is verified.
+                Do not resend the previous message.
+              </p>
+              <p className="mt-2 text-sm text-slate-600">
+                Verify the original email through your connected mailbox.
+                Verification does not send another email.
+              </p>
+
+              {canVerifyDelivery && (
+                <form action={verifyPreviousDelivery} className="mt-4">
+                  <input
+                    type="hidden"
+                    name="case_id"
+                    value={collectionCase.id}
+                  />
+                  <input
+                    type="hidden"
+                    name="delivery_id"
+                    value={unresolvedDelivery.id}
+                  />
+                  <VerifyDeliveryButton />
+                </form>
+              )}
+
+              {canManage &&
+                unresolvedDelivery.case_id === collectionCase.id &&
+                !canVerifyDelivery && (
+                  <p className="mt-3 text-sm text-slate-600">
+                    Verification becomes available ten minutes after
+                    the original delivery attempt.
+                  </p>
+              )}
+              {unresolvedDelivery.case_id !== collectionCase.id && (
+                <Link
+                  href={`/dashboard/follow-ups/${unresolvedDelivery.case_id}#communication-desk`}
+                  className="mt-3 inline-block text-sm font-semibold text-teal-700"
+                >
+                  View affected invoice
+                </Link>
+              )}
+            </div>
+          )}
+
+          {canManage && !hasUnresolvedDelivery && !hasActiveDispute && !hasPendingCommitment &&
            !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
            invoice.status === "open" && Number(invoice.outstanding_amount) > 0 ? (
             <div className="mt-6 rounded-xl border border-teal-200 bg-teal-50 p-4">
@@ -858,7 +965,7 @@ async function CaseDetailContent({
                       </div>
                     );
                   })()}
-                  {canManage &&
+                  {canManage && !hasUnresolvedDelivery &&
                    draft.status === "approved" &&
                    !deliveryByDraft.has(draft.id) &&
                    connectedMailbox &&
@@ -875,7 +982,7 @@ async function CaseDetailContent({
                       recipient={customer.email}
                     />
                   )}
-                    {canManage && !hasActiveDispute && !hasPendingCommitment &&
+                    {canManage && !hasUnresolvedDelivery && !hasActiveDispute && !hasPendingCommitment &&
                      !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
                      invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && !deliveryByDraft.has(draft.id) && (
                       <div className="mt-4 flex flex-wrap items-start gap-3 border-t border-slate-200 pt-4">
@@ -948,7 +1055,7 @@ async function CaseDetailContent({
                       </div>
                     );
                   })()}
-                  {canManage &&
+                  {canManage && !hasUnresolvedDelivery &&
                    draft.status === "approved" &&
                    !deliveryByDraft.has(draft.id) &&
                    connectedMailbox &&
@@ -965,7 +1072,7 @@ async function CaseDetailContent({
                       recipient={customer.email}
                     />
                   )}
-                {canManage && !hasActiveDispute && !hasPendingCommitment &&
+                {canManage && !hasUnresolvedDelivery && !hasActiveDispute && !hasPendingCommitment &&
                  !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
                  invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && !deliveryByDraft.has(draft.id) && (
                   <div className="mt-4 flex flex-wrap items-start gap-3 border-t border-slate-200 pt-4">
@@ -987,7 +1094,7 @@ async function CaseDetailContent({
             </div>
           </details>}
 
-          {canManage && !hasActiveDispute && !hasPendingCommitment &&
+          {canManage && !hasUnresolvedDelivery && !hasActiveDispute && !hasPendingCommitment &&
            !["disputed", "resolved", "payment_promised"].includes(collectionCase.status) &&
            invoice.status === "open" && Number(invoice.outstanding_amount) > 0 && (
             <details className="mt-7 border-t border-slate-200 pt-5">
@@ -1140,7 +1247,10 @@ async function CaseRouteContent({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ timelinePage?: string | string[] }>;
+  searchParams: Promise<{
+    timelinePage?: string | string[];
+    verification?: string | string[];
+  }>;
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
 
@@ -1155,7 +1265,17 @@ async function CaseRouteContent({
       ? parsedPage
       : 1;
 
-  return <CaseDetailContent id={id} timelinePage={timelinePage} />;
+  const verification = typeof query.verification === "string"
+    ? query.verification
+    : undefined;
+
+  return (
+    <CaseDetailContent
+      id={id}
+      timelinePage={timelinePage}
+      verification={verification}
+    />
+  );
 }
 
 export default function CaseDetailPage({
@@ -1163,7 +1283,10 @@ export default function CaseDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ timelinePage?: string | string[] }>;
+  searchParams: Promise<{
+    timelinePage?: string | string[];
+    verification?: string | string[];
+  }>;
 }) {
   return (
     <Suspense fallback={<div className="p-10">Loading collection case...</div>}>

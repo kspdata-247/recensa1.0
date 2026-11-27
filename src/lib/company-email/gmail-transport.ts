@@ -17,11 +17,20 @@ function encodeAddress(value: string) {
   return value;
 }
 
+export function deliveryMessageId(deliveryId: string) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(deliveryId)) {
+    throw new Error("Invalid delivery identifier.");
+  }
+
+  return `<${deliveryId.toLowerCase()}@recensa.io>`;
+}
+
 function createRawMessage(
   from: string,
   to: string,
   subject: string,
   body: string,
+  deliveryId: string,
 ) {
   const normalizedBody = body.replace(/\r\n|\r|\n/g, "\r\n");
 
@@ -29,6 +38,7 @@ function createRawMessage(
     `From: <${encodeAddress(from)}>`,
     `To: <${encodeAddress(to)}>`,
     `Subject: ${encodeHeader(subject)}`,
+    `Message-ID: ${deliveryMessageId(deliveryId)}`,
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',
     "Content-Transfer-Encoding: base64",
@@ -45,12 +55,14 @@ export async function sendGoogleMessage(params: {
   to: string;
   subject: string;
   body: string;
+  deliveryId: string;
 }) {
   const raw = createRawMessage(
     params.from,
     params.to,
     params.subject,
     params.body,
+    params.deliveryId,
   );
 
   let response: Response;

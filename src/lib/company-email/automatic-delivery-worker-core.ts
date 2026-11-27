@@ -170,6 +170,7 @@ export async function runAutomaticCollectionDelivery(
       }
 
       return sendGoogleMessage({
+        deliveryId,
         accessToken,
         ...message,
       });

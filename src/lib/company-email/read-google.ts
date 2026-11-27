@@ -9,6 +9,7 @@ export type GmailMessage = {
   threadId: string;
   historyId?: string;
   internalDate?: string;
+  labelIds?: string[];
   snippet?: string;
   payload?: {
     mimeType?: string;

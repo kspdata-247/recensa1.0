@@ -189,6 +189,7 @@ export async function sendApprovedMessage(formData: FormData) {
     gmailAttempted = true;
 
     const gmailResult = await sendGoogleMessage({
+      deliveryId,
       accessToken,
       from: delivery.sender_email,
       to: delivery.recipient_email,

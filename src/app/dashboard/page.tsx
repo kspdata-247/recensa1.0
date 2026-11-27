@@ -147,7 +147,9 @@ async function DashboardPageContent({
 
   const todayForQueries = new Date().toISOString().slice(0, 10);
 
-  const [collectionCases, commitments, disputes] = await Promise.all([
+  const staleDeliveryCutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+
+  const [collectionCases, commitments, disputes, deliveryExceptions, pendingReplies] = await Promise.all([
     loadAllRows(async (from, to) => {
       const { data, error } = await supabase
         .from("collection_cases")
@@ -179,6 +181,31 @@ async function DashboardPageContent({
         .select("id, case_id, status")
         .eq("organization_id", membership.organization_id)
         .in("status", ["open", "under_review"])
+        .order("id", { ascending: true })
+        .range(from, to);
+
+      return { data, error };
+    }),
+    loadAllRows(async (from, to) => {
+      const { data, error } = await supabase
+        .from("collection_message_deliveries")
+        .select("id, case_id, status, requested_at, origin")
+        .eq("organization_id", membership.organization_id)
+        .or(`status.eq.unknown,and(status.eq.failed,origin.eq.automatic),and(status.eq.sending,requested_at.lt.${staleDeliveryCutoff})`)
+        .order("requested_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to);
+
+      return { data, error };
+    }),
+
+    loadAllRows(async (from, to) => {
+      const { data, error } = await supabase
+        .from("customer_email_replies")
+        .select("id, case_id, received_at")
+        .eq("organization_id", membership.organization_id)
+        .eq("review_status", "pending")
+        .order("received_at", { ascending: true })
         .order("id", { ascending: true })
         .range(from, to);
 
@@ -221,6 +248,30 @@ async function DashboardPageContent({
       priorityByCase.set(item.caseId, item);
     }
   };
+
+  for (const delivery of deliveryExceptions) {
+    addPriority({
+      key: `delivery-${delivery.id}`,
+      caseId: delivery.case_id,
+      label: delivery.status === "failed"
+        ? "Email could not be sent"
+        : "Email delivery needs verification",
+      detail: delivery.status === "failed"
+        ? "Review the delivery problem before sending again"
+        : "Check your sent email before attempting another reminder",
+      priority: -3,
+    });
+  }
+
+  for (const reply of pendingReplies) {
+    addPriority({
+      key: `reply-${reply.id}`,
+      caseId: reply.case_id,
+      label: "Customer reply received",
+      detail: "Review the customer's response",
+      priority: -2,
+    });
+  }
 
   for (const dispute of disputes) {
     addPriority({
@@ -472,10 +523,10 @@ async function DashboardPageContent({
                 Collection operations
               </p>
               <h2 className="mt-1 text-xl font-semibold text-slate-900">
-                Priority work queue
+                Needs attention
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Follow-ups and payment commitments requiring attention.
+                Customer replies, delivery problems and collection actions requiring your attention.
               </p>
             </div>
 
@@ -524,10 +575,10 @@ async function DashboardPageContent({
                 <CheckCircle2 className="text-teal-600" size={22} />
                 <div>
                   <p className="font-medium text-slate-900">
-                    No overdue scheduled actions
+                    Nothing requiring attention
                   </p>
                   <p className="mt-1 text-sm text-slate-500">
-                    No missed commitments or due follow-ups in the current records.
+                    No outstanding actions found in your active collection cases.
                   </p>
                 </div>
               </div>

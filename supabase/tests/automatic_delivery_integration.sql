@@ -993,7 +993,466 @@ BEGIN
       END IF;
     END LOOP;
 
+
+    -- Verify Gmail message identifiers cannot be reused.
+    DECLARE
+      v_shared_message text := 'unique-test-' || gen_random_uuid()::text;
+      v_shared_thread text := 'thread-test-' || gen_random_uuid()::text;
+      v_blocked boolean := false;
+    BEGIN
+      UPDATE public.collection_message_deliveries
+      SET status = 'sent',
+          gmail_message_id = v_shared_message,
+          gmail_thread_id = v_shared_thread,
+          completed_at = now()
+      WHERE id = v_manual_delivery;
+
+      UPDATE public.collection_message_deliveries
+      SET status = 'unknown',
+          requested_at = now() - interval '30 minutes',
+          gmail_message_id = NULL,
+          gmail_thread_id = NULL
+      WHERE id = v_delivery;
+
+      BEGIN
+        PERFORM public.reconcile_verified_collection_delivery(
+          v_delivery, v_org, v_mailbox,
+          v_shared_message, v_shared_thread,
+          now() - interval '20 minutes'
+        );
+      EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM = 'Gmail message already associated with another delivery' THEN
+          v_blocked := true;
+        ELSE
+          RAISE;
+        END IF;
+      END;
+
+      IF NOT v_blocked THEN
+        RAISE EXCEPTION 'FAIL: Duplicate Gmail reconciliation accepted';
+      END IF;
+
+      v_blocked := false;
+
+      BEGIN
+        UPDATE public.collection_message_deliveries
+        SET gmail_message_id = v_shared_message
+        WHERE id = v_delivery;
+      EXCEPTION WHEN unique_violation THEN
+        v_blocked := true;
+      END;
+
+      IF NOT v_blocked THEN
+        RAISE EXCEPTION 'FAIL: Gmail unique index did not prevent duplication';
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1
+        FROM public.collection_message_deliveries
+        WHERE id = v_delivery
+          AND status = 'unknown'
+          AND gmail_message_id IS NULL
+      ) THEN
+        RAISE EXCEPTION 'FAIL: Duplicate attempt modified delivery';
+      END IF;
+
+      RAISE NOTICE 'PASS: Cross-delivery Gmail uniqueness enforced';
+
+      RAISE EXCEPTION USING
+        ERRCODE = 'P9003',
+        MESSAGE = 'Rollback duplicate identifier fixture';
+
+    EXCEPTION WHEN SQLSTATE 'P9003' THEN
+      NULL;
+    END;
+
     RAISE NOTICE 'PASS: Manual-to-automatic delivery protection';
+  END;
+
+
+  -- Verify atomic Gmail delivery reconciliation.
+  DECLARE
+    v_original_status text;
+    v_sent_at timestamptz := now() - interval '20 minutes';
+    v_requested_at timestamptz := now() - interval '30 minutes';
+    v_gmail_id text := 'verified-' || gen_random_uuid()::text;
+    v_thread_id text := 'thread-' || gen_random_uuid()::text;
+    v_activity_count bigint;
+    v_reconciled boolean;
+    v_audit record;
+    v_case_status text;
+    v_test_status text;
+    v_denied boolean;
+  BEGIN
+    FOREACH v_original_status IN ARRAY ARRAY['sending', 'unknown']
+    LOOP
+      BEGIN
+        UPDATE public.collection_message_deliveries
+        SET status = v_original_status,
+            requested_at = v_requested_at,
+            completed_at = CASE
+              WHEN v_original_status = 'unknown' THEN v_sent_at
+              ELSE NULL
+            END,
+            error_code = 'synthetic_original_error',
+            gmail_message_id = NULL,
+            gmail_thread_id = NULL
+        WHERE id = v_delivery;
+
+        UPDATE public.collection_cases
+        SET status = 'not_contacted',
+            last_contact_at = NULL
+        WHERE id = v_case;
+
+        SELECT count(*) INTO v_activity_count
+        FROM public.collection_activities
+        WHERE case_id = v_case;
+
+        v_reconciled :=
+          public.reconcile_verified_collection_delivery(
+            v_delivery, v_org, v_mailbox,
+            v_gmail_id, v_thread_id, v_sent_at
+          );
+
+        IF v_reconciled IS DISTINCT FROM true THEN
+          RAISE EXCEPTION 'FAIL: Reconciliation rejected';
+        END IF;
+
+        IF NOT EXISTS (
+          SELECT 1
+          FROM public.collection_message_deliveries
+          WHERE id = v_delivery
+            AND status = 'sent'
+            AND gmail_message_id = v_gmail_id
+            AND gmail_thread_id = v_thread_id
+            AND completed_at = v_sent_at
+            AND error_code IS NULL
+        ) THEN
+          RAISE EXCEPTION 'FAIL: Verified delivery not recorded';
+        END IF;
+
+        SELECT * INTO v_audit
+        FROM public.collection_delivery_reconciliations
+        WHERE delivery_id = v_delivery;
+
+        IF NOT FOUND
+          OR v_audit.previous_status IS DISTINCT FROM v_original_status
+          OR v_audit.previous_error_code IS DISTINCT FROM
+             'synthetic_original_error'
+          OR v_audit.verified_sent_at IS DISTINCT FROM v_sent_at
+        THEN
+          RAISE EXCEPTION 'FAIL: Original delivery evidence lost';
+        END IF;
+
+        IF NOT EXISTS (
+          SELECT 1
+          FROM public.collection_cases
+          WHERE id = v_case
+            AND status = 'awaiting_reply'
+            AND last_contact_at = v_sent_at
+        ) THEN
+          RAISE EXCEPTION 'FAIL: Case contact not reconciled';
+        END IF;
+
+        v_reconciled :=
+          public.reconcile_verified_collection_delivery(
+            v_delivery, v_org, v_mailbox,
+            v_gmail_id, v_thread_id, v_sent_at
+          );
+
+        IF v_reconciled IS DISTINCT FROM false THEN
+          RAISE EXCEPTION 'FAIL: Duplicate reconciliation accepted';
+        END IF;
+
+        IF (
+          SELECT count(*)
+          FROM public.collection_activities
+          WHERE case_id = v_case
+        ) <> v_activity_count + 1 THEN
+          RAISE EXCEPTION 'FAIL: Incorrect reconciliation activity count';
+        END IF;
+
+        RAISE NOTICE 'PASS: Atomic reconciliation of %',
+          v_original_status;
+
+        RAISE EXCEPTION USING
+          ERRCODE = 'P9002',
+          MESSAGE = 'Rollback reconciliation fixture';
+
+      EXCEPTION WHEN SQLSTATE 'P9002' THEN
+        NULL;
+      END;
+    END LOOP;
+
+    -- Protected collection statuses must remain unchanged.
+    FOREACH v_test_status IN ARRAY
+      ARRAY['disputed', 'resolved', 'payment_promised']
+    LOOP
+      BEGIN
+        UPDATE public.collection_message_deliveries
+        SET status = 'unknown',
+            requested_at = v_requested_at,
+            gmail_message_id = NULL,
+            gmail_thread_id = NULL
+        WHERE id = v_delivery;
+
+        UPDATE public.collection_cases
+        SET status = v_test_status
+        WHERE id = v_case;
+
+        v_reconciled :=
+          public.reconcile_verified_collection_delivery(
+            v_delivery, v_org, v_mailbox,
+            v_gmail_id, v_thread_id, v_sent_at
+          );
+
+        IF v_reconciled IS DISTINCT FROM true THEN
+          RAISE EXCEPTION 'FAIL: Protected case reconciliation rejected';
+        END IF;
+
+        SELECT status INTO v_case_status
+        FROM public.collection_cases
+        WHERE id = v_case;
+
+        IF v_case_status IS DISTINCT FROM v_test_status THEN
+          RAISE EXCEPTION 'FAIL: Protected case status overwritten';
+        END IF;
+
+        RAISE NOTICE 'PASS: Protected case status %', v_test_status;
+
+        RAISE EXCEPTION USING
+          ERRCODE = 'P9002',
+          MESSAGE = 'Rollback protected case fixture';
+
+      EXCEPTION WHEN SQLSTATE 'P9002' THEN
+        NULL;
+      END;
+    END LOOP;
+
+
+    -- Verify reconciliation rejects invalid evidence and scope.
+    DECLARE
+      v_scenario record;
+      v_blocked boolean;
+    BEGIN
+      UPDATE public.collection_message_deliveries
+      SET status = 'unknown',
+          requested_at = v_requested_at,
+          gmail_message_id = NULL,
+          gmail_thread_id = NULL
+      WHERE id = v_delivery;
+
+      FOR v_scenario IN
+        SELECT * FROM (VALUES
+          ('Wrong organization', gen_random_uuid(), v_mailbox,
+           v_gmail_id, v_thread_id, v_sent_at,
+           'Delivery not found'),
+
+          ('Wrong mailbox', v_org, gen_random_uuid(),
+           v_gmail_id, v_thread_id, v_sent_at,
+           'Delivery not found'),
+
+          ('Missing Gmail ID', v_org, v_mailbox,
+           '', v_thread_id, v_sent_at,
+           'Missing verification evidence'),
+
+          ('Missing thread ID', v_org, v_mailbox,
+           v_gmail_id, '', v_sent_at,
+           'Missing verification evidence'),
+
+          ('Predating timestamp', v_org, v_mailbox,
+           v_gmail_id, v_thread_id,
+           v_requested_at - interval '1 minute',
+           'Invalid verified timestamp'),
+
+          ('Future timestamp', v_org, v_mailbox,
+           v_gmail_id, v_thread_id,
+           now() + interval '1 hour',
+           'Invalid verified timestamp')
+        ) AS scenarios(
+          name, org_id, mailbox_id, message_id,
+          thread_id, sent_at, expected_error
+        )
+      LOOP
+        v_blocked := false;
+
+        BEGIN
+          PERFORM public.reconcile_verified_collection_delivery(
+            v_delivery,
+            v_scenario.org_id,
+            v_scenario.mailbox_id,
+            v_scenario.message_id,
+            v_scenario.thread_id,
+            v_scenario.sent_at
+          );
+        EXCEPTION WHEN OTHERS THEN
+          IF SQLERRM = v_scenario.expected_error THEN
+            v_blocked := true;
+          ELSE
+            RAISE;
+          END IF;
+        END;
+
+        IF NOT v_blocked THEN
+          RAISE EXCEPTION 'FAIL: % accepted', v_scenario.name;
+        END IF;
+
+        RAISE NOTICE 'PASS: % rejected', v_scenario.name;
+      END LOOP;
+
+      IF NOT EXISTS (
+        SELECT 1
+        FROM public.collection_message_deliveries
+        WHERE id = v_delivery AND status = 'unknown'
+      ) OR EXISTS (
+        SELECT 1
+        FROM public.collection_delivery_reconciliations
+        WHERE delivery_id = v_delivery
+      ) THEN
+        RAISE EXCEPTION 'FAIL: Rejected verification modified delivery';
+      END IF;
+
+      RAISE NOTICE 'PASS: Rejected verification leaves delivery unchanged';
+    END;
+
+
+    -- Verify conflicting evidence and minimum delivery age.
+    DECLARE
+      v_scenario record;
+      v_blocked boolean;
+      v_newer_contact timestamptz := now() - interval '5 minutes';
+    BEGIN
+      FOR v_scenario IN
+        SELECT * FROM (VALUES
+          ('Conflicting message ID',
+           'existing-message', NULL::text, v_requested_at,
+           'Conflicting Gmail message evidence'),
+
+          ('Conflicting thread ID',
+           NULL::text, 'existing-thread', v_requested_at,
+           'Conflicting Gmail thread evidence'),
+
+          ('Recent delivery',
+           NULL::text, NULL::text, now() - interval '2 minutes',
+           'Delivery is too recent')
+        ) AS scenarios(
+          name, existing_message, existing_thread,
+          requested_at, expected_error
+        )
+      LOOP
+        UPDATE public.collection_message_deliveries
+        SET status = 'unknown',
+            requested_at = v_scenario.requested_at,
+            gmail_message_id = v_scenario.existing_message,
+            gmail_thread_id = v_scenario.existing_thread
+        WHERE id = v_delivery;
+
+        v_blocked := false;
+
+        BEGIN
+          PERFORM public.reconcile_verified_collection_delivery(
+            v_delivery, v_org, v_mailbox,
+            v_gmail_id, v_thread_id, v_sent_at
+          );
+        EXCEPTION WHEN OTHERS THEN
+          IF SQLERRM = v_scenario.expected_error THEN
+            v_blocked := true;
+          ELSE
+            RAISE;
+          END IF;
+        END;
+
+        IF NOT v_blocked THEN
+          RAISE EXCEPTION 'FAIL: % accepted', v_scenario.name;
+        END IF;
+
+        RAISE NOTICE 'PASS: % rejected', v_scenario.name;
+      END LOOP;
+
+      UPDATE public.collection_message_deliveries
+      SET status = 'unknown',
+          requested_at = v_requested_at,
+          gmail_message_id = NULL,
+          gmail_thread_id = NULL
+      WHERE id = v_delivery;
+
+      BEGIN
+        UPDATE public.collection_cases
+        SET status = 'follow_up_due',
+            last_contact_at = v_newer_contact
+        WHERE id = v_case;
+
+        IF public.reconcile_verified_collection_delivery(
+          v_delivery, v_org, v_mailbox,
+          v_gmail_id, v_thread_id, v_sent_at
+        ) IS DISTINCT FROM true THEN
+          RAISE EXCEPTION 'FAIL: Historical reconciliation rejected';
+        END IF;
+
+        IF NOT EXISTS (
+          SELECT 1
+          FROM public.collection_cases
+          WHERE id = v_case
+            AND status = 'follow_up_due'
+            AND last_contact_at = v_newer_contact
+        ) THEN
+          RAISE EXCEPTION 'FAIL: Newer case state overwritten';
+        END IF;
+
+        RAISE NOTICE 'PASS: Newer case state preserved';
+
+        RAISE EXCEPTION USING
+          ERRCODE = 'P9002',
+          MESSAGE = 'Rollback historical reconciliation fixture';
+
+      EXCEPTION WHEN SQLSTATE 'P9002' THEN
+        NULL;
+      END;
+    END;
+
+    -- Reject unauthorized execution.
+    PERFORM set_config(
+      'request.jwt.claim.role', 'authenticated', true
+    );
+
+    v_denied := false;
+
+    BEGIN
+      PERFORM public.reconcile_verified_collection_delivery(
+        v_delivery, v_org, v_mailbox,
+        v_gmail_id, v_thread_id, v_sent_at
+      );
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM = 'Not authorized' THEN
+        v_denied := true;
+      ELSE
+        RAISE;
+      END IF;
+    END;
+
+    PERFORM set_config(
+      'request.jwt.claim.role', 'service_role', true
+    );
+
+    IF NOT v_denied THEN
+      RAISE EXCEPTION 'FAIL: Unauthorized reconciliation accepted';
+    END IF;
+
+    RAISE NOTICE 'PASS: Unauthorized reconciliation rejected';
+
+    IF has_function_privilege(
+      'authenticated',
+      'public.reconcile_verified_collection_delivery(uuid,uuid,uuid,text,text,timestamptz)',
+      'EXECUTE'
+    ) OR has_function_privilege(
+      'anon',
+      'public.reconcile_verified_collection_delivery(uuid,uuid,uuid,text,text,timestamptz)',
+      'EXECUTE'
+    ) THEN
+      RAISE EXCEPTION 'FAIL: Public reconciliation permissions';
+    END IF;
+
+    RAISE NOTICE 'PASS: Reconciliation execution permissions';
   END;
 
 END;
