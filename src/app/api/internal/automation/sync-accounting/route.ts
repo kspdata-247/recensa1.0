@@ -90,10 +90,34 @@ async function handleSync(request: NextRequest) {
       console.error("Background QuickBooks import failed:", importError.code);
       return NextResponse.json({ error: "Accounting reconciliation failed" }, { status: 422 });
     }
+    // Enrollment is independent of the completed accounting import.
+    // It never generates or sends customer messages.
+    let casesEnrolled: number | null = null;
+    let enrollmentStatus = "completed";
+
+    try {
+      const { data, error } = await admin.rpc(
+        "enroll_overdue_collection_cases",
+        { target_connection_id: connection.id }
+      );
+
+      if (error || typeof data !== "number") {
+        enrollmentStatus = "failed";
+        console.error("Automatic case enrollment failed:", error?.code);
+      } else {
+        casesEnrolled = data;
+      }
+    } catch {
+      enrollmentStatus = "failed";
+      console.error("Automatic case enrollment unavailable");
+    }
+
     return NextResponse.json({
       status: "synchronized",
       customers_read: customers.length,
       invoices_read: invoices.length,
+      enrollment_status: enrollmentStatus,
+      cases_enrolled: casesEnrolled,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Background QuickBooks sync failed:",

@@ -26,6 +26,7 @@ const workerA = makeClient();
 const workerB = makeClient();
 
 const org = randomUUID();
+const accountingConnection = randomUUID();
 const customer = randomUUID();
 const invoice = randomUUID();
 const collectionCase = randomUUID();
@@ -47,6 +48,7 @@ async function cleanup() {
     "collection_activities",
     "collection_automation_queue",
     "collection_cases",
+    "accounting_invoice_mappings",
     "invoices",
     "customers",
     "company_email_connections",
@@ -117,11 +119,21 @@ try {
   });
 
   await insert("accounting_connections", {
+    id: accountingConnection,
     organization_id: org,
     external_company_id: `test-${org}`,
     status: "connected",
     last_sync_completed_at: now,
   });
+
+  await insert("accounting_invoice_mappings", {
+    organization_id: org,
+    connection_id: accountingConnection,
+    invoice_id: invoice,
+    external_invoice_id: `test-${invoice}`,
+    last_synced_at: now,
+  });
+
 
   await insert("company_email_connections", {
     id: mailbox,

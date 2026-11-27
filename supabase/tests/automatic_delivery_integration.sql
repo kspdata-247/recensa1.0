@@ -5,6 +5,7 @@ SELECT set_config('request.jwt.claim.role', 'service_role', true);
 DO $test$
 DECLARE
   v_org uuid := gen_random_uuid();
+  v_accounting_connection uuid := gen_random_uuid();
   v_customer uuid := gen_random_uuid();
   v_invoice uuid := gen_random_uuid();
   v_case uuid := gen_random_uuid();
@@ -38,9 +39,22 @@ BEGIN
   VALUES (v_case, v_org, v_invoice, 'not_contacted');
 
   INSERT INTO public.accounting_connections (
-    organization_id, external_company_id, status, last_sync_completed_at
+    id, organization_id, external_company_id,
+    status, last_sync_completed_at
   )
-  VALUES (v_org, 'test-' || v_org::text, 'connected', now());
+  VALUES (
+    v_accounting_connection, v_org,
+    'test-' || v_org::text, 'connected', now()
+  );
+
+  INSERT INTO public.accounting_invoice_mappings (
+    organization_id, connection_id, invoice_id,
+    external_invoice_id, last_synced_at
+  )
+  VALUES (
+    v_org, v_accounting_connection, v_invoice,
+    'test-' || v_invoice::text, now()
+  );
 
   INSERT INTO public.company_email_connections (
     id, organization_id, provider, email_address,
@@ -79,6 +93,103 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'FAIL: Eligible invoice missing from queue';
   END IF;
+
+  -- A fresh connection must not authorize a stale invoice.
+  UPDATE public.accounting_invoice_mappings
+  SET last_synced_at = now() - interval '1 minute'
+  WHERE connection_id = v_accounting_connection
+    AND invoice_id = v_invoice;
+
+  SELECT eligible INTO v_eligible
+  FROM public.preview_automatic_delivery_preflight(v_case);
+
+  IF v_eligible IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Stale invoice passed preflight';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.preview_automatic_delivery_preflight(v_case) p
+    WHERE 'stale_accounting' = ANY(p.reasons)
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Missing stale accounting reason';
+  END IF;
+
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF EXISTS (
+    SELECT 1 FROM public.collection_automation_queue
+    WHERE case_id = v_case AND state = 'candidate'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Stale invoice entered queue';
+  END IF;
+
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.prepare_automatic_collection_message(v_case);
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%preflight failed%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Stale invoice allowed preparation';
+  END IF;
+
+  -- Missing accounting mapping must also block eligibility.
+  DELETE FROM public.accounting_invoice_mappings
+  WHERE connection_id = v_accounting_connection
+    AND invoice_id = v_invoice;
+
+  SELECT eligible INTO v_eligible
+  FROM public.preview_automatic_delivery_preflight(v_case);
+
+  IF v_eligible IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Unmapped invoice passed preflight';
+  END IF;
+
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF EXISTS (
+    SELECT 1 FROM public.collection_automation_queue
+    WHERE case_id = v_case AND state = 'candidate'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Unmapped invoice entered queue';
+  END IF;
+
+  -- Restore verified accounting state.
+  INSERT INTO public.accounting_invoice_mappings (
+    organization_id, connection_id, invoice_id,
+    external_invoice_id, last_synced_at
+  )
+  VALUES (
+    v_org, v_accounting_connection, v_invoice,
+    'test-' || v_invoice::text, now()
+  );
+
+  SELECT eligible INTO v_eligible
+  FROM public.preview_automatic_delivery_preflight(v_case);
+
+  IF v_eligible IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FAIL: Fresh invoice eligibility not restored';
+  END IF;
+
+  PERFORM public.refresh_collection_automation_queue();
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.collection_automation_queue
+    WHERE case_id = v_case AND state = 'candidate'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Fresh invoice missing from queue';
+  END IF;
+
+  v_rejected := false;
+
+  RAISE NOTICE 'PASS: Invoice-level accounting freshness checks';
 
   -- Disabling automation must remove candidate eligibility.
   UPDATE public.collection_automation_settings
@@ -174,6 +285,47 @@ BEGIN
   END IF;
 
   v_draft := public.prepare_automatic_collection_message(v_case);
+
+  -- An invoice becoming stale after preparation must block claiming.
+  UPDATE public.accounting_invoice_mappings
+  SET last_synced_at = now() - interval '1 minute'
+  WHERE connection_id = v_accounting_connection
+    AND invoice_id = v_invoice;
+
+  v_rejected := false;
+
+  BEGIN
+    PERFORM public.claim_automatic_collection_message_delivery(
+      v_case, v_draft, v_mailbox
+    );
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%preflight failed%' THEN
+      v_rejected := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FAIL: Stale invoice allowed delivery claim';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.collection_message_deliveries
+    WHERE draft_id = v_draft
+  ) THEN
+    RAISE EXCEPTION 'FAIL: Stale invoice created delivery record';
+  END IF;
+
+  UPDATE public.accounting_invoice_mappings
+  SET last_synced_at = now()
+  WHERE connection_id = v_accounting_connection
+    AND invoice_id = v_invoice;
+
+  v_rejected := false;
+
+  RAISE NOTICE 'PASS: Stale invoice blocked at claim';
+
 
   IF NOT EXISTS (
     SELECT 1
@@ -391,6 +543,33 @@ BEGIN
   ) IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'FAIL: Valid claimed delivery rejected';
   END IF;
+
+  -- Invoice freshness must be rechecked after claiming.
+  UPDATE public.accounting_invoice_mappings
+  SET last_synced_at = now() - interval '1 minute'
+  WHERE connection_id = v_accounting_connection
+    AND invoice_id = v_invoice;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'FAIL: Stale invoice accepted after claim';
+  END IF;
+
+  UPDATE public.accounting_invoice_mappings
+  SET last_synced_at = now()
+  WHERE connection_id = v_accounting_connection
+    AND invoice_id = v_invoice;
+
+  IF public.validate_claimed_automatic_delivery(
+    (SELECT id FROM public.collection_message_deliveries
+     WHERE draft_id = v_draft)
+  ) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FAIL: Invoice freshness validation did not recover';
+  END IF;
+
+  RAISE NOTICE 'PASS: Invoice freshness enforced after claim';
 
   -- A paid invoice must invalidate the claimed delivery.
   UPDATE public.invoices
@@ -861,6 +1040,17 @@ BEGIN
     VALUES
       (v_second_case, v_org, v_second_invoice, 'not_contacted'),
       (v_other_case, v_org, v_other_invoice, 'not_contacted');
+
+    INSERT INTO public.accounting_invoice_mappings (
+      organization_id, connection_id, invoice_id,
+      external_invoice_id, last_synced_at
+    )
+    VALUES
+      (v_org, v_accounting_connection, v_second_invoice,
+       'test-' || v_second_invoice::text, now()),
+      (v_org, v_accounting_connection, v_other_invoice,
+       'test-' || v_other_invoice::text, now());
+
 
 
     INSERT INTO auth.users (id, email)
